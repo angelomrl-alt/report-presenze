@@ -1907,7 +1907,7 @@
   .cp-oggi.da-fare{background:var(--accent-blue); color:#fff;}
   .cp-oggi.fatto{background:none; color:var(--text); padding-left:0;}
   /* ===== Layout B: cruscotto (società) + intestazione a fascia (allenatore) ===== */
-  #view-admin main{padding-bottom:104px;}
+  #view-admin main{padding-bottom:32px;}
   #admin-kpi-grid{grid-template-columns:repeat(3,1fr); gap:10px;}
   #admin-kpi-grid .kpi-card{align-items:flex-start; text-align:left; padding:12px; border-radius:12px;}
   #admin-kpi-grid .kpi-card:first-child{grid-column:1 / -1; background:var(--navy); border-color:var(--navy); color:#fff; padding:20px; border-radius:16px; gap:4px;}
@@ -2550,12 +2550,6 @@
       <button class="btn-logout" data-logout>Esci</button>
       <button type="button" class="btn-logout btn-hamburger">☰</button>
     </header>
-    <nav class="tabbar" id="admin-tabbar" aria-label="Sezioni">
-      <button type="button" data-tab="andamento" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg> Andamento</button>
-      <button type="button" data-tab="squadre"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5M16 5a3 3 0 010 6M18 15c2 .5 3 2 3 5"/></svg> Squadre</button>
-      <button type="button" data-tab="eventi"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg> Eventi</button>
-      <button type="button" data-tab="report"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg> Report</button>
-    </nav>
     <main>
       <div class="header-gruppo-corsie" style="padding-bottom:6px;">
         <p class="eyebrow-clay">Società</p>
@@ -8717,7 +8711,8 @@
   document.getElementById('card-risultati').addEventListener('keydown', e => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); apriRisultati(); } });
   document.getElementById('card-presenze').addEventListener('click', () => apriPresenze());
   const apriReportSocieta = () => { pulisciStampaSocieta(); popolaPeriodoSelect(); showView('view-report-societa'); renderReportSocieta(); window.scrollTo(0, 0); };
-  document.getElementById('admin-tabbar').addEventListener('click', e => {
+  const tabbarAdmin = document.getElementById('admin-tabbar');
+  if(tabbarAdmin) tabbarAdmin.addEventListener('click', e => {
     const b = e.target.closest('button[data-tab]'); if(!b) return;
     const t = b.dataset.tab;
     if(t === 'report'){ apriReportSocieta(); return; }
