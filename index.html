@@ -1906,6 +1906,9 @@
   .cp-oggi{display:inline-block; align-self:flex-start; font-size:12.5px; font-weight:800; border-radius:999px; padding:3px 10px; margin:3px 0 4px;}
   .cp-oggi.da-fare{background:var(--accent-blue); color:#fff;}
   .cp-oggi.fatto{background:none; color:var(--text); padding-left:0;}
+  .mf-sesso{display:inline-flex; gap:4px; margin-left:8px; vertical-align:middle;}
+  .btn-sesso{min-width:34px; min-height:30px; border-radius:8px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text-dim); font:inherit; font-size:12px; font-weight:700; cursor:pointer;}
+  .btn-sesso.on{background:var(--text); color:var(--bg-track); border-color:var(--text);}
   /* ===== Layout B: cruscotto (società) + intestazione a fascia (allenatore) ===== */
   #view-admin main{padding-bottom:32px;}
   #admin-kpi-grid{grid-template-columns:repeat(3,1fr); gap:10px;}
@@ -2224,6 +2227,8 @@
       <div class="fisico-campo periodo-box" style="margin:10px 0;"><label>Periodo</label><select class="periodo-select" aria-label="Periodo del report"></select></div>
       <h2 id="report-group-name" style="margin-top:10px;">—</h2>
       <p class="sub" id="report-sub">Dati calcolati dalle presenze registrate nell'app.</p>
+      <div class="cf-segmenti" id="report-sesso" role="group" aria-label="Filtro presenze"><button type="button" class="cf-seg attivo" data-s="tutti">Tutti</button><button type="button" class="cf-seg" data-s="M">Maschi</button><button type="button" class="cf-seg" data-s="F">Femmine</button></div>
+      <p class="cf-avviso" id="report-sesso-nota"></p>
 
       <div class="report-riepilogo">
         <div class="rr-cella"><span class="kpi-value" id="kpi-atleti">0</span><span class="rr-lab">atleti</span><span class="rr-rit" id="kpi-atleti-ritirati" style="display:none;"></span></div>
@@ -2672,6 +2677,8 @@
       <h2 id="rs-titolo" style="margin:2px 0 0;">Stagione</h2>
       <p class="sub" id="rs-sub" style="margin:2px 0 0;"></p>
       <div class="fisico-campo periodo-box" style="margin:10px 0 0;"><label>Periodo</label><select class="periodo-select" aria-label="Periodo del report"></select></div>
+      <div class="cf-segmenti" id="rs-sesso" role="group" aria-label="Filtro presenze"><button type="button" class="cf-seg attivo" data-s="tutti">Tutti</button><button type="button" class="cf-seg" data-s="M">Maschi</button><button type="button" class="cf-seg" data-s="F">Femmine</button></div>
+      <p class="cf-avviso" id="rs-sesso-nota"></p>
       <div class="rs-kpi" id="rs-kpi"></div>
 
       <h3 class="section-title">Squadre a confronto</h3>
@@ -3727,6 +3734,7 @@
 
   // ---------- Report della società (riepilogo di stagione + confronto tra i gruppi) ----------
   let datiReportSocieta = null;
+  let ultimoCtxReportSocieta = null;
   // Squadre escluse dagli allenamenti e dalle presenze del report società (tabella, totali, grafici, spunti). Qui: cas123
   const ESCLUSI_PRESENZA_MESE = ['YyErRLw5vg8HgOukeQCU', 'concorsiSalti'];   // cas123 + Concorsi salti (allenamento extra degli stessi atleti: non va sommato)
 
@@ -3736,12 +3744,21 @@
 
     // Presenze (P) e assenze (A) segnate negli allenamenti: per gruppo, per mese e per atleta
     const paGruppo = {}, paMese = {}, paAtleta = {};
+    ultimoCtxReportSocieta = ctx;
+    // Filtro maschi/femmine: sesso per 'gruppoId|nome'; chi non ha il sesso indicato resta fuori dai filtri M/F
+    const sessoMap = new Map();
+    let senzaSesso = 0;
+    Object.keys(ctx.atletiPerGruppo).forEach(gid => {
+      if(isGruppoCondiviso(gid) || ESCLUSI_PRESENZA_MESE.includes(gid) || !GRUPPI[gid] || gruppoSenzaAllenamenti(GRUPPI[gid])) return;
+      ctx.atletiPerGruppo[gid].filter(a => !a.archiviato).forEach(a => { sessoMap.set(gid + '|' + a.nome, a.sesso || ''); if(!a.sesso) senzaSesso++; });
+    });
     ctx.docsPresenze.forEach(d => {
       const x = d.data();
       if(x.tipo !== 'allenamento' || !x.gruppoId || !GRUPPI[x.gruppoId] || typeof x.data !== 'string') return;
       if(gruppoSenzaAllenamenti(GRUPPI[x.gruppoId])) return;
       if(ESCLUSI_PRESENZA_MESE.includes(x.gruppoId)) return;   // squadra esclusa da tutte le cifre di presenza
-      const presenti = x.presenti || [], assenti = x.assenti || [];
+      const okS = n => reportSocietaSesso === 'tutti' || sessoMap.get(x.gruppoId + '|' + n) === reportSocietaSesso;
+      const presenti = (x.presenti || []).filter(okS), assenti = (x.assenti || []).filter(okS);
       const g = paGruppo[x.gruppoId] || (paGruppo[x.gruppoId] = { P:0, A:0 });
       g.P += presenti.length; g.A += assenti.length;
       if(!ESCLUSI_PRESENZA_MESE.includes(x.gruppoId)){
@@ -3830,7 +3847,7 @@
     datiReportSocieta = {
       anno: anno.anno, atletiOrfani: ctx.atletiOrfani || [], atletiAttivi: ctx.atletiAttivi, ritirati: ctx.ritirati, allenamenti: ctx.allenamenti, gare: ctx.gare,
       oro: ctx.oro, argento: ctx.argento, bronzo: ctx.bronzo, presenzaMedia, nuoviArrivi,
-      squadre, mesiPresenza, topMedaglie: topMedaglie, spunti,
+      squadre, mesiPresenza, topMedaglie: topMedaglie, spunti, senzaSesso,
       podiStorico: ctx.podiStorico || 0, gareStorico: ctx.gareStorico || 0
     };
     const anteprima = document.getElementById('anteprima-report-societa');
@@ -3839,11 +3856,22 @@
     return datiReportSocieta;
   }
 
+  document.getElementById('rs-sesso').addEventListener('click', e => {
+    const b = e.target.closest('.cf-seg');
+    if(!b || !ultimoCtxReportSocieta) return;
+    reportSocietaSesso = b.dataset.s;
+    costruisciReportSocieta(ultimoCtxReportSocieta);
+    renderReportSocieta();
+  });
+
   function renderReportSocieta(){
     const d = datiReportSocieta;
     const el = id => document.getElementById(id);
     if(!d){ el('rs-sub').textContent = 'Dati in caricamento…'; return; }
     el('rs-titolo').textContent = `Stagione ${d.anno}`;
+    document.querySelectorAll('#rs-sesso .cf-seg').forEach(b => b.classList.toggle('attivo', b.dataset.s === reportSocietaSesso));
+    el('rs-sesso-nota').textContent = reportSocietaSesso === 'tutti' ? 'Il filtro riguarda le presenze: percentuali per squadra, per mese e atleti con presenza bassa.'
+      : 'Presenze di ' + (reportSocietaSesso === 'M' ? 'soli maschi' : 'sole femmine') + (d.senzaSesso ? ` · ${d.senzaSesso} atleti senza sesso indicato non sono inclusi (si indica da Gestisci atleti).` : '.');
     el('rs-sub').textContent = descrizionePeriodo().charAt(0).toUpperCase() + descrizionePeriodo().slice(1);
 
     const kpi = [
@@ -4394,7 +4422,7 @@
 
       // Presenze totali (anno in corso) di ogni atleta attivo del gruppo
       const cardPresenzeAtleti = (conExtra) => {
-        const righe = atletiGruppo.map(a => {
+        const righe = atletiGruppo.filter(a => reportSocietaSesso === 'tutti' || a.sesso === reportSocietaSesso).map(a => {
           const base = giorniAtleta.get(id + '|' + a.nome) || { P:new Set(), R:new Set() };
           const ex = (conExtra && Array.isArray(a.gruppiExtra) && a.gruppiExtra.some(isGruppoCondiviso)) ? giorniAtleta.get(GRUPPO_CONDIVISO_ID + '|' + a.nome) : null;
           const P = new Set(base.P), R = new Set(base.R);
@@ -4404,7 +4432,7 @@
         const max = Math.max(1, ...righe.map(r => r.P));
         const conSomma = righe.some(r => r.extra);
         return `<div style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px;">
-          <p style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); margin:0 0 8px;">📋 Giorni di presenza · ${annoConteggio().anno}${conSomma ? ' · inclusi Concorsi salti' : ''}</p>
+          <p style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); margin:0 0 8px;">📋 Giorni di presenza · ${annoConteggio().anno}${reportSocietaSesso === 'M' ? ' · Maschi' : reportSocietaSesso === 'F' ? ' · Femmine' : ''}${conSomma ? ' · inclusi Concorsi salti' : ''}</p>
           ${righe.length === 0 ? '<p style="font-size:13px; color:var(--text-dim); margin:0;">Nessun atleta nel gruppo.</p>' : `<div class="pt-lista">${righe.map(r => `<div class="pt-riga"><span class="pt-nome">${escHtml(r.nome)}</span><span class="pt-barra"><i style="width:${Math.round(r.P / max * 100)}%"></i></span><span class="pt-num">${r.P}<small> gg${conExtra && r.R > 0 ? ' · ' + Math.round(r.P / r.R * 100) + '%' : ''}</small></span></div>`).join('')}</div>`}
         </div>`;
       };
@@ -4623,6 +4651,20 @@
       ? query(collection(db,'atleti'), where('gruppiExtra','array-contains', gid))
       : query(collection(db,'atleti'), where('gruppoId','==', gid));
   }
+  // Maschio / femmina: si salva su ogni atleta (campo sesso: 'M' | 'F'); serve ai filtri dei report presenze
+  function sessoToggleHtml(a){
+    return `<span class="mf-sesso" role="group" aria-label="Sesso">${['M','F'].map(v => `<button type="button" class="btn-sesso${a.sesso === v ? ' on' : ''}" data-id="${a.id}" data-v="${v}" data-cur="${a.sesso || ''}" aria-pressed="${a.sesso === v}">${v}</button>`).join('')}</span>`;
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('.btn-sesso');
+    if(!b) return;
+    const nuovo = b.dataset.cur === b.dataset.v ? '' : b.dataset.v;
+    b.disabled = true;
+    try{ await updateDoc(doc(db,'atleti', b.dataset.id), { sesso: nuovo }); }
+    catch(err){ console.error(err); alert('Non sono riuscito a salvare il sesso: ' + (err.code === 'permission-denied' ? 'permessi mancanti.' : err.message)); b.disabled = false; }
+  });
+  let reportSocietaSesso = 'tutti';     // filtro maschi/femmine nel report società e nel dettaglio squadra
+  let reportCoachSesso = 'tutti';       // filtro maschi/femmine nel report del gruppo (allenatore)
   let gruppoHomeId = null;              // gruppo "di casa" dell'allenatore
   let gruppoCondivisoUtente = null;     // id del gruppo condiviso a cui l'allenatore partecipa (se esiste)
   let aggiungiCondivisoUnsub = null;
@@ -4907,7 +4949,7 @@
     if(gestisciAtletiUnsub) gestisciAtletiUnsub();
     const q = qAtletiGruppo(currentGruppoId);
     gestisciAtletiUnsub = onSnapshot(q, snap => {
-      gestisciAtletiDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, sezione: d.data().sezione || '', archiviato: !!d.data().archiviato, storicoGruppi: d.data().storicoGruppi || [] }))
+      gestisciAtletiDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, sesso: d.data().sesso || '', sezione: d.data().sezione || '', archiviato: !!d.data().archiviato, storicoGruppi: d.data().storicoGruppi || [] }))
         .sort((a,b)=>a.nome.localeCompare(b.nome));
       renderGestisciAtletiListe();
     });
@@ -4961,7 +5003,7 @@
       ? '<div class="roster-empty">Nessun atleta trovato.</div>'
       : attivi.map(a => `
           <div class="roster-item">
-            <span class="nome">${a.nome}</span>
+            <span class="nome">${a.nome}${cond ? '' : sessoToggleHtml(a)}</span>
             <span style="display:flex; gap:8px; align-items:center;">
               ${sezioniGruppo(currentGruppoId) ? selectSezioneHtml(a, currentGruppoId) : `<button type=\"button\" class=\"btn-sposta\" data-id=\"${a.id}\" aria-label=\"Sposta ${escHtml(a.nome)} in un altro gruppo\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 10h13l-3-3\"/><path d=\"M17 14H4l3 3\"/></svg> Sposta</button>`}
               ${cond ? `<button type="button" class="btn-archivia-testo btn-togli-condiviso" data-id="${a.id}" data-nome="${escHtml(a.nome)}">Togli</button>` : `<button type="button" class="btn-archivia-testo" data-id="${a.id}" data-nome="${a.nome}">Ritira</button>`}
@@ -5113,7 +5155,7 @@
 
     const qAtleti = qAtletiGruppo(currentGruppoId);
     reportAtletiUnsub = onSnapshot(qAtleti, snap => {
-      reportAtletiDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, sezione: d.data().sezione || '', gruppiExtra: d.data().gruppiExtra || [], archiviato: !!d.data().archiviato, archiviatoIl: d.data().archiviatoIl || '' }));
+      reportAtletiDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, sezione: d.data().sezione || '', sesso: d.data().sesso || '', gruppiExtra: d.data().gruppiExtra || [], archiviato: !!d.data().archiviato, archiviatoIl: d.data().archiviatoIl || '' }));
       renderReport();
     });
 
@@ -5366,7 +5408,9 @@
 
     const nAllenamenti = new Set(sessioni.filter(s => s.tipo === 'allenamento' && s.data).map(s => s.data)).size;
     const nGare = raceDatesAll.size;
-    const totalePresenzeSegnate = sessioni.reduce((acc,s) => acc + (s.presenti ? s.presenti.length : 0), 0);
+    const sessoPerNome = new Map(reportAtletiDocs.map(a => [a.nome, a.sesso || '']));
+    const ammessoSesso = n => reportCoachSesso === 'tutti' || sessoPerNome.get(n) === reportCoachSesso;
+    const totalePresenzeSegnate = sessioni.reduce((acc,s) => acc + (s.presenti ? s.presenti.filter(ammessoSesso).length : 0), 0);
     const media = sessioni.length ? (totalePresenzeSegnate / sessioni.length) : 0;
 
     // Raggruppa per mese (chiave YYYY-MM)
@@ -5400,7 +5444,7 @@
     sessioni.forEach(s => {
       if(!s.data || s.tipo !== 'allenamento' || !s.presenti) return;
       const chiave = s.data.slice(0,7);
-      s.presenti.forEach(nome => incrementa(contiAllenamenti, nome, chiave));
+      s.presenti.filter(ammessoSesso).forEach(nome => incrementa(contiAllenamenti, nome, chiave));
     });
 
     const mesiConDati = mesiOrdinati; // già ordinati cronologicamente
@@ -5434,7 +5478,7 @@
 
     // Atleti = solo attivi; separatamente, quanti ritirati nella stagione corrente
     const rangeStagioneReport = annoConteggio();
-    const atletiAttiviReport = reportAtletiDocs.filter(a => !a.archiviato).length;
+    const atletiAttiviReport = reportAtletiDocs.filter(a => !a.archiviato && (reportCoachSesso === 'tutti' || a.sesso === reportCoachSesso)).length;
     const ritiratiStagioneReport = reportAtletiDocs.filter(a =>
       a.archiviato && a.archiviatoIl >= rangeStagioneReport.inizio && a.archiviatoIl <= rangeStagioneReport.fine
     ).length;
@@ -5499,7 +5543,7 @@
     if(adminRosterUnsub) adminRosterUnsub();
     const q = qAtletiGruppo(gruppoId);
     adminRosterUnsub = onSnapshot(q, snap => {
-      adminRosterDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, dataNascita: d.data().dataNascita || '', sezione: d.data().sezione || '', archiviato: !!d.data().archiviato, storicoGruppi: d.data().storicoGruppi || [] })).sort((a,b)=>a.nome.localeCompare(b.nome));
+      adminRosterDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, sesso: d.data().sesso || '', dataNascita: d.data().dataNascita || '', sezione: d.data().sezione || '', archiviato: !!d.data().archiviato, storicoGruppi: d.data().storicoGruppi || [] })).sort((a,b)=>a.nome.localeCompare(b.nome));
       renderAdminRosterList();
     });
 
@@ -5517,7 +5561,7 @@
       list.innerHTML = attivi.map(a => {
         return `
         <div class="roster-item">
-          <span class="nome">${a.nome} <button type="button" class="btn-edit-icon" data-id="${a.id}" data-nome="${a.nome}" title="Correggi nome" aria-label="Correggi nome">✏️</button>${(a.storicoGruppi || []).length > 0 ? (() => { const sp = a.storicoGruppi[a.storicoGruppi.length - 1]; return `<span class="sposta-nota">Da ${escHtml(sp.daNome || '—')} · ${sp.data ? new Date(sp.data + 'T00:00:00').toLocaleDateString('it-IT') : ''}</span>`; })() : ''}</span>
+          <span class="nome">${a.nome}${sessoToggleHtml(a)} <button type="button" class="btn-edit-icon" data-id="${a.id}" data-nome="${a.nome}" title="Correggi nome" aria-label="Correggi nome">✏️</button>${(a.storicoGruppi || []).length > 0 ? (() => { const sp = a.storicoGruppi[a.storicoGruppi.length - 1]; return `<span class="sposta-nota">Da ${escHtml(sp.daNome || '—')} · ${sp.data ? new Date(sp.data + 'T00:00:00').toLocaleDateString('it-IT') : ''}</span>`; })() : ''}</span>
           <span style="display:flex; align-items:flex-end; gap:8px; flex-wrap:wrap;">
             ${sezioniGruppo(adminRosterGruppoId) ? selectSezioneHtml(a, adminRosterGruppoId) : `<button type=\"button\" class=\"btn-sposta\" data-id=\"${a.id}\" title=\"Sposta in un altro gruppo\" aria-label=\"Sposta ${escHtml(a.nome)} in un altro gruppo\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 10h13l-3-3\"/><path d=\"M17 14H4l3 3\"/></svg> Sposta</button>`}
             <button type="button" class="btn-remove" data-id="${a.id}">Rimuovi</button>
@@ -8274,7 +8318,7 @@
     const sorgenti = reportSessioni.filter(x => x.tipo === 'allenamento' && typeof x.data === 'string' && inAnnoCorrente(x.data));
     const extra = usaCondiviso ? presenzeCondiviso.filter(x => x.tipo === 'allenamento' && typeof x.data === 'string' && inAnnoCorrente(x.data)) : [];
     const giorni = new Set(sorgenti.map(x => x.data));
-    const righe = reportAtletiDocs.filter(a => !a.archiviato).map(a => {
+    const righe = reportAtletiDocs.filter(a => !a.archiviato && (reportCoachSesso === 'tutti' || a.sesso === reportCoachSesso)).map(a => {
       const P = new Set(), R = new Set();
       const conta = x => {
         if((x.presenti || []).includes(a.nome)){ P.add(x.data); R.add(x.data); }
@@ -8299,7 +8343,7 @@
     if(!paMese) paMese = meseCorrentePA();
 
     // Atleti attivi del gruppo (l'elenco si ricostruisce solo se cambia, così la scelta non si perde)
-    const atleti = reportAtletiDocs.filter(a => !a.archiviato).map(a => a.nome).sort((x,y) => String(x).localeCompare(String(y)));
+    const atleti = reportAtletiDocs.filter(a => !a.archiviato && (reportCoachSesso === 'tutti' || a.sesso === reportCoachSesso)).map(a => a.nome).sort((x,y) => String(x).localeCompare(String(y)));
     const chiave = atleti.join('|');
     if(sel.dataset.chiave !== chiave){
       sel.innerHTML = atleti.length > 0
@@ -8392,6 +8436,13 @@
     if(nuovo <= meseCorrentePA()){ paMese = nuovo; renderPresenzeAtleta(); }
   });
 
+  document.getElementById('report-sesso').addEventListener('click', e => {
+    const b = e.target.closest('.cf-seg');
+    if(!b) return;
+    reportCoachSesso = b.dataset.s;
+    renderReport();
+  });
+
   function renderReport(){
     const d = calcolaReport();
     const soloGare = gruppoSenzaAllenamenti(GRUPPI[currentGruppoId]);
@@ -8399,6 +8450,9 @@
     document.getElementById('rr-cella-allenamenti').style.display = soloGare ? 'none' : '';
     document.querySelector('.report-riepilogo').style.gridTemplateColumns = soloGare ? '1.2fr 1fr' : '';
     document.getElementById('report-export').style.display = (soloGare || sezioniGruppo(currentGruppoId)) ? 'none' : '';   // CAS: l'Excel è nella home
+    document.querySelectorAll('#report-sesso .cf-seg').forEach(b => b.classList.toggle('attivo', b.dataset.s === reportCoachSesso));
+    const nSenza = reportAtletiDocs.filter(a => !a.archiviato && !a.sesso).length;
+    document.getElementById('report-sesso-nota').textContent = reportCoachSesso === 'tutti' ? '' : (nSenza ? `${nSenza} atleti senza sesso indicato non sono inclusi (si indica da Gestisci atleti).` : '');
     renderPresenzeAtleta();
     document.getElementById('report-sub').textContent = `Dati ${descrizionePeriodo()}, calcolati dalle presenze registrate nell'app.`;
 
