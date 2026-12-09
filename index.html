@@ -4420,6 +4420,20 @@
         a.archiviato && a.archiviatoIl && a.archiviatoIl >= rangeStagioneGruppo.inizio && a.archiviatoIl <= rangeStagioneGruppo.fine
       ).length;
 
+      // Filtro maschi/femmine dentro il dettaglio squadra (vale per presenti, giorni di presenza e podi)
+      const sessoDi = new Map(atletiGruppoTutti.map(a => [a.nome, a.sesso || '']));
+      const ammesso = n => reportSocietaSesso === 'tutti' || sessoDi.get(n) === reportSocietaSesso;
+      const filtraMappa = m => new Map(Array.from(m || new Map()).filter(([n]) => ammesso(n)));
+      const montaFiltroSesso = () => {
+        const nSenza = atletiGruppo.filter(a => !a.sesso).length;
+        detailCont.insertAdjacentHTML('afterbegin', `<div class="cf-segmenti det-sesso" role="group" aria-label="Filtro maschi e femmine">${[['tutti','Tutti'],['M','Maschi'],['F','Femmine']].map(([v,t]) => `<button type="button" class="cf-seg${reportSocietaSesso === v ? ' attivo' : ''}" data-s="${v}">${t}</button>`).join('')}</div>${reportSocietaSesso !== 'tutti' && nSenza ? `<p class="cf-avviso">${nSenza} atlet${nSenza === 1 ? 'a' : 'i'} senza sesso indicato non ${nSenza === 1 ? 'è incluso/a' : 'sono inclusi'} (si indica da Gestisci atleti).</p>` : ''}`);
+        detailCont.querySelectorAll('.det-sesso .cf-seg').forEach(b => b.addEventListener('click', () => {
+          reportSocietaSesso = b.dataset.s;
+          if(ultimoCtxReportSocieta) costruisciReportSocieta(ultimoCtxReportSocieta);   // il report società usa lo stesso filtro
+          renderDettaglioGruppo();
+        }));
+      };
+
       // Presenze totali (anno in corso) di ogni atleta attivo del gruppo
       const cardPresenzeAtleti = (conExtra) => {
         const righe = atletiGruppo.filter(a => reportSocietaSesso === 'tutti' || a.sesso === reportSocietaSesso).map(a => {
@@ -4470,6 +4484,7 @@
             </button>
           ` : ''}
         `;
+        montaFiltroSesso();
         const btnG = detailCont.querySelector('.gruppo-gestisci-btn');
         if(btnG) btnG.addEventListener('click', () => apriAdminRoster(btnG.dataset.gruppo));
         detailCont.querySelectorAll('.sez-coach-salva').forEach(bt => bt.addEventListener('click', async () => {
@@ -4496,7 +4511,7 @@
       `;
 
       // Mini-podio presenze allenamenti
-      const podio = top3(contiAllenamentiAtleta[id]);
+      const podio = top3(filtraMappa(contiAllenamentiAtleta[id]));
       const podioHtml = podio.length === 0
         ? `<p style="font-size:13px; color:var(--text-dim); margin:0;">Nessuna presenza registrata ancora.</p>`
         : podio.map((p,i) => `
@@ -4507,7 +4522,7 @@
           `).join('');
 
       // Podi in gara (medaglie oro/argento/bronzo per atleta)
-      const medaglieGruppo = medagliePerGruppoAtleta[id] || new Map();
+      const medaglieGruppo = filtraMappa(medagliePerGruppoAtleta[id]);
       const podioMedaglie = Array.from(medaglieGruppo.entries())
         .sort((a,b) => (b[1].oro-a[1].oro) || (b[1].argento-a[1].argento) || (b[1].bronzo-a[1].bronzo))
         .slice(0,3);
@@ -4521,10 +4536,11 @@
           `).join('');
 
       // Elenco atleti rapido
-      const elencoHtml = atletiGruppo.length === 0
+      const atletiElenco = atletiGruppo.filter(a => ammesso(a.nome));
+      const elencoHtml = atletiElenco.length === 0
         ? `<p style="font-size:13px; color:var(--text-dim); margin:0;">Nessun atleta in questo gruppo.</p>`
         : `<div style="display:flex; flex-wrap:wrap; gap:6px;">
-            ${atletiGruppo.map(a => {
+            ${atletiElenco.map(a => {
               const stile = `border:1.5px solid var(--border-strong); background:var(--surface-2); color:var(--text);`;
               return `<span style="font-size:12.5px; padding:4px 10px; border-radius:14px; ${stile}">${a.nome}</span>`;
             }).join('')}
@@ -4555,6 +4571,7 @@
           </button>
         ` : ''}
       `;
+      montaFiltroSesso();
       const btnGestisci = detailCont.querySelector('.gruppo-gestisci-btn');
       if(btnGestisci) btnGestisci.addEventListener('click', () => apriAdminRoster(btnGestisci.dataset.gruppo));
     }
