@@ -2167,6 +2167,7 @@
 
       <div id="roster-da-assegnare"></div>
 
+      <div id="presenze-extra-box" style="display:none;"></div>
       <div id="roster-list" class="roster-list">
         <div class="roster-empty">Nessun atleta ancora. Aggiungine uno qui sotto.</div>
       </div>
@@ -3001,6 +3002,12 @@
   function isRuoloSocieta(){ return currentRuolo === 'societa' || currentRuolo === 'societa_lettura'; }
   let squadreGruppoSelezionato = '';
   let rosterDocs = [];           // [{id, nome}]
+  // Allenamento extra (giorni con solo alcuni atleti, es. il giovedì dei più grandi): roster completo, convocati e aggiunti del giorno
+  let rosterBase = [];           // tutti gli atleti attivi (della sezione, se c'è)
+  let extraAttivo = false;       // la data scelta è un giorno "extra" del gruppo
+  let extraAggiunti = new Set(); // atleti aggiunti solo per questo giorno
+  let extraDataCorrente = '';
+  let datiDocPresenze = null;    // registrazione già salvata per la data scelta
   let gestisciAtletiUnsub = null;
   let gestisciAtletiDocs = [];   // [{id, nome, archiviato}] — TUTTI, attivi e archiviati
   let presenzaMap = new Map();   // atletaId -> bool (presente)
@@ -4673,13 +4680,28 @@
     return `<span class="mf-sesso" role="group" aria-label="Sesso">${['M','F'].map(v => `<button type="button" class="btn-sesso${a.sesso === v ? ' on' : ''}" data-id="${a.id}" data-v="${v}" data-cur="${a.sesso || ''}" aria-pressed="${a.sesso === v}">${v}</button>`).join('')}</span>`;
   }
   document.addEventListener('click', async e => {
-    const b = e.target.closest('.btn-sesso');
+    const b = e.target.closest('.btn-sesso:not(.btn-extra)');
     if(!b) return;
     const nuovo = b.dataset.cur === b.dataset.v ? '' : b.dataset.v;
     b.disabled = true;
     try{ await updateDoc(doc(db,'atleti', b.dataset.id), { sesso: nuovo }); }
     catch(err){ console.error(err); alert('Non sono riuscito a salvare il sesso: ' + (err.code === 'permission-denied' ? 'permessi mancanti.' : err.message)); b.disabled = false; }
   });
+  // Allenamento extra: "Fa l'extra" per atleta (compare solo se il gruppo ha dei giorni extra)
+  function extraToggleHtml(a){
+    const g = GRUPPI[currentGruppoId];
+    if(!g || !Array.isArray(g.giorniExtra) || g.giorniExtra.length === 0) return '';
+    const giorni = [1,2,3,4,5,6,0].filter(n => g.giorniExtra.includes(n)).map(n => ['dom','lun','mar','mer','gio','ven','sab'][n]).join(', ');
+    return `<span class="mf-sesso"><button type="button" class="btn-sesso btn-extra${a.extra ? ' on' : ''}" style="min-width:64px;" data-id="${a.id}" data-cur="${a.extra ? '1' : ''}" aria-pressed="${!!a.extra}">Extra ${giorni}</button></span>`;
+  }
+  document.addEventListener('click', async e => {
+    const b = e.target.closest('.btn-extra');
+    if(!b) return;
+    e.stopPropagation();
+    b.disabled = true;
+    try{ await updateDoc(doc(db,'atleti', b.dataset.id), { extra: b.dataset.cur ? false : true }); }
+    catch(err){ console.error(err); alert('Non sono riuscito a salvare: ' + err.message); b.disabled = false; }
+  }, true);
   let reportSocietaSesso = 'tutti';     // filtro maschi/femmine nel report società e nel dettaglio squadra
   let reportCoachSesso = 'tutti';       // filtro maschi/femmine nel report del gruppo (allenatore)
   let gruppoHomeId = null;              // gruppo "di casa" dell'allenatore
@@ -4894,6 +4916,21 @@
     }, () => { el.textContent = ''; });
   }
 
+  function giornoExtraAttuale(){
+    const g = GRUPPI[currentGruppoId];
+    const data = document.getElementById('presenze-data').value;
+    if(!g || sezioneCorrente || !data || !Array.isArray(g.giorniExtra) || g.giorniExtra.length === 0) return false;
+    const dow = new Date(data + 'T12:00:00').getDay();
+    const regolari = Array.isArray(g.giorniAllenamento) ? g.giorniAllenamento : [];
+    return g.giorniExtra.includes(dow) && !regolari.includes(dow);   // se il giorno è anche regolare vale la regola normale
+  }
+  function ricalcolaRosterExtra(){
+    extraAttivo = giornoExtraAttuale();
+    if(!extraAttivo){ rosterDocs = rosterBase; return; }
+    const nomiDoc = datiDocPresenze ? new Set((datiDocPresenze.presenti || []).concat(datiDocPresenze.assenti || [])) : null;
+    rosterDocs = rosterBase.filter(a => extraAggiunti.has(a.id) || (nomiDoc ? nomiDoc.has(a.nome) : a.extra));
+  }
+
   function renderRoster(){
     const list = document.getElementById('roster-list');
     const btnElimina = document.getElementById('elimina-presenze-btn');
@@ -4925,7 +4962,33 @@
       }
     }
 
+    // Allenamento extra: avviso, aggiunta di atleti per questo giorno
+    const boxExtra = document.getElementById('presenze-extra-box');
+    if(boxExtra){
+      if(extraAttivo){
+        const fuori = rosterBase.filter(a => !rosterDocs.some(r => r.id === a.id));
+        boxExtra.innerHTML = `<div class="info-banner" style="margin-bottom:14px;">
+          <strong>Allenamento extra · solo i convocati (${rosterDocs.length})</strong>
+          <div style="font-size:13px; margin-top:2px;">Gli altri atleti del gruppo non vengono segnati assenti.</div>
+          ${fuori.length ? `<div style="display:flex; gap:8px; margin-top:10px;">
+            <select id="extra-aggiungi-sel" class="scheda-search" style="flex:1; min-width:0;"><option value="">+ Aggiungi atleta a questo giorno…</option>${fuori.map(a => `<option value="${a.id}">${escHtml(a.nome)}</option>`).join('')}</select>
+            <button type="button" class="btn-secondary" id="extra-aggiungi-btn">Aggiungi</button>
+          </div>` : ''}
+        </div>`;
+        boxExtra.style.display = '';
+        const btnAgg = document.getElementById('extra-aggiungi-btn');
+        if(btnAgg) btnAgg.addEventListener('click', () => {
+          const idAgg = document.getElementById('extra-aggiungi-sel').value;
+          if(!idAgg) return;
+          extraAggiunti.add(idAgg);
+          ricalcolaRosterExtra();
+          renderRoster();
+        });
+      } else { boxExtra.style.display = 'none'; boxExtra.innerHTML = ''; }
+    }
+
     if(rosterDocs.length === 0){
+      if(extraAttivo){ list.innerHTML = '<div class="roster-empty">Nessun convocato per questo giorno. Aggiungi gli atleti qui sopra, oppure indicali da Gestisci atleti.</div>'; return; }
       list.innerHTML = isGruppoCondiviso(currentGruppoId)
         ? '<div class="roster-empty">Nessun atleta in questa sezione. Aggiungili da Gestisci atleti.</div>'
         : '<div class="roster-empty">Nessun atleta ancora. Aggiungine uno qui sotto.</div>';
@@ -4937,6 +5000,7 @@
         <div class="roster-item">
           <span class="nome">${a.nome}</span>
           <span style="display:flex; gap:8px; align-items:center;">
+            ${extraAttivo && extraAggiunti.has(a.id) ? `<button type="button" class="btn-secondary btn-togli-extra" style="padding:6px 10px; font-size:12.5px;" data-id="${a.id}">Togli</button>` : ''}
             <button type="button" class="presence-pill ${presente ? 'presente' : 'assente'}" data-id="${a.id}">
               ${presente ? 'Presente' : 'Assente'}
             </button>
@@ -4945,6 +5009,12 @@
       `;
     }).join('');
 
+    list.querySelectorAll('.btn-togli-extra').forEach(btn => btn.addEventListener('click', () => {
+      extraAggiunti.delete(btn.dataset.id);
+      presenzaMap.delete(btn.dataset.id);
+      ricalcolaRosterExtra();
+      renderRoster();
+    }));
     list.querySelectorAll('.presence-pill').forEach(btn => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.id;
@@ -4966,7 +5036,7 @@
     if(gestisciAtletiUnsub) gestisciAtletiUnsub();
     const q = qAtletiGruppo(currentGruppoId);
     gestisciAtletiUnsub = onSnapshot(q, snap => {
-      gestisciAtletiDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, sesso: d.data().sesso || '', sezione: d.data().sezione || '', archiviato: !!d.data().archiviato, storicoGruppi: d.data().storicoGruppi || [] }))
+      gestisciAtletiDocs = snap.docs.map(d => ({ id:d.id, nome:d.data().nome, extra: !!d.data().extra, sesso: d.data().sesso || '', sezione: d.data().sezione || '', archiviato: !!d.data().archiviato, storicoGruppi: d.data().storicoGruppi || [] }))
         .sort((a,b)=>a.nome.localeCompare(b.nome));
       renderGestisciAtletiListe();
     });
@@ -5020,7 +5090,7 @@
       ? '<div class="roster-empty">Nessun atleta trovato.</div>'
       : attivi.map(a => `
           <div class="roster-item">
-            <span class="nome">${a.nome}${cond ? '' : sessoToggleHtml(a)}</span>
+            <span class="nome">${a.nome}${cond ? '' : sessoToggleHtml(a) + extraToggleHtml(a)}</span>
             <span style="display:flex; gap:8px; align-items:center;">
               ${sezioniGruppo(currentGruppoId) ? selectSezioneHtml(a, currentGruppoId) : `<button type=\"button\" class=\"btn-sposta\" data-id=\"${a.id}\" aria-label=\"Sposta ${escHtml(a.nome)} in un altro gruppo\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M7 10h13l-3-3\"/><path d=\"M17 14H4l3 3\"/></svg> Sposta</button>`}
               ${cond ? `<button type="button" class="btn-archivia-testo btn-togli-condiviso" data-id="${a.id}" data-nome="${escHtml(a.nome)}">Togli</button>` : `<button type="button" class="btn-archivia-testo" data-id="${a.id}" data-nome="${a.nome}">Ritira</button>`}
@@ -5088,6 +5158,7 @@
     const banner = document.getElementById('presenze-esistente-banner');
     const feedback = document.getElementById('save-feedback');
     if(!data || !currentGruppoId) return;
+    if(data !== extraDataCorrente){ extraAggiunti = new Set(); extraDataCorrente = data; }
 
     feedback.textContent = "Controllo registrazioni…";
     try{
@@ -5100,6 +5171,8 @@
       const q = query(collection(db,'presenze'), ...condizioni);
       const snap = await getDocs(q);
       presenzaMap.clear();
+      datiDocPresenze = snap.empty ? null : snap.docs[0].data();
+      ricalcolaRosterExtra();
 
       if(!snap.empty){
         const docSnap = snap.docs[0];
@@ -5143,6 +5216,7 @@
     document.getElementById('presenze-data').value = new Date().toISOString().slice(0,10);
     document.getElementById('save-feedback').textContent = "";
     presenzeDocIdAttuale = null;
+    extraAggiunti = new Set(); extraDataCorrente = ''; datiDocPresenze = null; extraAttivo = false;
     document.getElementById('presenze-esistente-banner').style.display = 'none';
     // Concorsi salti: gli atleti non si creano qui (si aggiungono da Gestisci atleti, dal proprio gruppo)
     document.getElementById('add-atleta-form').style.display = isGruppoCondiviso(currentGruppoId) ? 'none' : '';
@@ -5152,9 +5226,10 @@
 
     const q = qAtletiGruppo(currentGruppoId);
     rosterUnsub = onSnapshot(q, snap => {
-      const tuttiAttivi = snap.docs.filter(d => !d.data().archiviato).map(d => ({ id: d.id, nome: d.data().nome, sezione: d.data().sezione || '' })).sort((a,b)=>a.nome.localeCompare(b.nome));
+      const tuttiAttivi = snap.docs.filter(d => !d.data().archiviato).map(d => ({ id: d.id, nome: d.data().nome, sezione: d.data().sezione || '', extra: !!d.data().extra })).sort((a,b)=>a.nome.localeCompare(b.nome));
       atletiSenzaSezione = sezioneCorrente ? tuttiAttivi.filter(a => !a.sezione) : [];
-      rosterDocs = sezioneCorrente ? tuttiAttivi.filter(a => a.sezione === sezioneCorrente) : tuttiAttivi;
+      rosterBase = sezioneCorrente ? tuttiAttivi.filter(a => a.sezione === sezioneCorrente) : tuttiAttivi;
+      rosterDocs = rosterBase;
       controllaRegistrazioneEsistente();
     });
 
@@ -5428,7 +5503,9 @@
     const sessoPerNome = new Map(reportAtletiDocs.map(a => [a.nome, a.sesso || '']));
     const ammessoSesso = n => reportCoachSesso === 'tutti' || sessoPerNome.get(n) === reportCoachSesso;
     const totalePresenzeSegnate = sessioni.reduce((acc,s) => acc + (s.presenti ? s.presenti.filter(ammessoSesso).length : 0), 0);
-    const media = sessioni.length ? (totalePresenzeSegnate / sessioni.length) : 0;
+    const sessioniMedia = sessioni.filter(s => !s.extra);   // le sedute extra (pochi convocati) non abbassano la media
+    const mediaPresenti = sessioniMedia.reduce((acc,s) => acc + (s.presenti ? s.presenti.filter(ammessoSesso).length : 0), 0);
+    const media = sessioniMedia.length ? (mediaPresenti / sessioniMedia.length) : 0;
 
     // Raggruppa per mese (chiave YYYY-MM)
     const mesiMap = new Map(); // chiave -> {allenamenti, gare}
@@ -5693,9 +5770,11 @@
           <input type="checkbox" value="${n}" class="giorno-input" ${giorniGruppo.includes(n) ? 'checked' : ''}>
           ${nomiGiorni[n]}
         </label>`).join('');
+      const giorniExtraG = Array.isArray(g.giorniExtra) ? g.giorniExtra : [];
       const giorniHtml = sezG
         ? sezG.map(z => `<div data-sez-giorni="${z.id}" style="margin:0 0 12px; padding-left:10px; border-left:5px solid ${z.colore};"><p class="bulk-label" style="margin:0 0 6px; font-weight:700;">${escHtml(z.nome)}</p><div class="giorni-check">${[1,2,3,4,5,6,0].map(n => `<label class="gruppo-check-label"><input type="checkbox" value="${n}" class="giorno-input" ${giorniSez(z).includes(n) ? 'checked' : ''}>${nomiGiorni[n]}</label>`).join('')}</div></div>`).join('')
         : `<div class="giorni-check">${checkboxesGiorni}</div>`;
+      const extraHtml = sezG ? '' : `<p class="bulk-label" style="margin:14px 0 4px; font-weight:700;">Allenamento extra (solo alcuni atleti)</p><p style="font-size:12.5px; color:var(--text-dim); margin:0 0 6px;">In questi giorni l'allenatore registra solo gli atleti convocati: gli altri non risultano assenti.</p><div class="giorni-check">${[1,2,3,4,5,6,0].map(n => `<label class="gruppo-check-label"><input type="checkbox" value="${n}" class="giorno-extra-input" ${giorniExtraG.includes(n) ? 'checked' : ''}>${nomiGiorni[n]}</label>`).join('')}</div>`;
       const checkboxesDiscipline = discipline.map(nome => `
         <label class="gruppo-check-label">
           <input type="checkbox" value="${nome}" class="disc-allow-input" ${consentite.includes(nome) ? 'checked' : ''}>
@@ -5735,7 +5814,7 @@
           </button>
           <div class="gruppo-giorni-panel" id="ggiorni-${id}" style="display:none; padding:12px 0;">
             <p class="bulk-label">Se l'allenatore non registra le presenze di uno di questi giorni, nella sua home compare un avviso. Lascia vuoto per non avere avvisi.</p>
-            ${giorniHtml}
+            ${giorniHtml}${extraHtml}
             <button type="button" class="btn-secondary g-giorni-save" data-id="${id}" style="margin-top:10px;">Salva giorni</button>
             <span class="save-feedback g-giorni-feedback" data-id="${id}"></span>
           </div>
@@ -5797,7 +5876,7 @@
         const feedback = panel.querySelector('.g-giorni-feedback');
         const scelti = Array.from(panel.querySelectorAll('.giorno-input:checked')).map(c => parseInt(c.value, 10));
         const blocchiSez = panel.querySelectorAll('[data-sez-giorni]');
-        let payloadGiorni = { giorniAllenamento: scelti };
+        let payloadGiorni = { giorniAllenamento: scelti, giorniExtra: Array.from(panel.querySelectorAll('.giorno-extra-input:checked')).map(c => parseInt(c.value, 10)) };
         if(blocchiSez.length){
           const mappa = {};
           blocchiSez.forEach(bl => { mappa[bl.dataset.sezGiorni] = Array.from(bl.querySelectorAll('.giorno-input:checked')).map(c => parseInt(c.value, 10)); });
@@ -9367,13 +9446,14 @@
     btn.disabled = true;
     try{
       if(presenzeDocIdAttuale){
-        await updateDoc(doc(db,'presenze', presenzeDocIdAttuale), { tipo: tipoSelezionato, presenti, assenti });
+        await updateDoc(doc(db,'presenze', presenzeDocIdAttuale), { tipo: tipoSelezionato, presenti, assenti, ...(extraAttivo ? { extra: true } : {}) });
       } else {
         const nuovoDoc = await addDoc(collection(db,'presenze'), {
           gruppoId: currentGruppoId,
           data,
           tipo: tipoSelezionato,
           ...(sezioneCorrente ? { sezione: sezioneCorrente } : {}),
+          ...(extraAttivo ? { extra: true } : {}),
           presenti,
           assenti,
           registratoDa: auth.currentUser.uid,
