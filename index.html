@@ -3020,6 +3020,10 @@
   let extraAttivo = false;       // la data scelta è un giorno "extra" del gruppo
   let extraAggiunti = new Set(); // atleti aggiunti solo per questo giorno
   let extraDataCorrente = '';
+  let inGaraNomi = new Set();      // atleti con una gara salvata nella data scelta (non vanno contati assenti all'allenamento)
+  let inGaraNomiGara = [];
+  let inGaraEsclusi = [];
+  let mostraInGara = false;
   let datiDocPresenze = null;    // registrazione già salvata per la data scelta
   let gestisciAtletiUnsub = null;
   let gestisciAtletiDocs = [];   // [{id, nome, archiviato}] — TUTTI, attivi e archiviati
@@ -4800,6 +4804,8 @@
   }
   let saltateRemote = new Map();   // 'gruppoId' o 'gruppoId#sezione' -> Set(date) dei giorni senza allenamento (già giustificati)
   let saltateUnsub = null;
+  let gareDataGruppo = new Map();   // data -> [gare del gruppo salvate in quel giorno]
+  let gareGruppoUnsub = null;
   function leggiSaltate(gid){
     let out;
     try{ out = new Set(JSON.parse(localStorage.getItem('presenzeSaltate_' + gid) || '[]')); } catch(e){ out = new Set(); }
@@ -4808,6 +4814,11 @@
   }
   // Finestra "Perché non c'è stato allenamento?": il motivo si salva nella collezione senzaAllenamento (visibile alla società)
   const MOTIVI_NON_SVOLTO = ['Allenatore assente', 'Festivo / chiusura', 'Maltempo o impianto non disponibile', 'Gara o evento', 'Altro'];
+  async function scriviNonSvolto(gid, sez, iso, motivo, nota){
+    const dati = { gruppoId: gid, ...(sez ? { sezione: sez } : {}), data: iso, motivo, nota: nota || '', creatoIl: dataLocaleISO(new Date()), creatoDa: (auth.currentUser && auth.currentUser.uid) || '' };
+    try{ await setDoc(doc(db, 'senzaAllenamento', gid + '_' + (sez || 'gruppo') + '_' + iso), dati); }
+    catch(err){ console.error(err); salvaSaltata(gid + (sez ? '#' + sez : ''), iso); }
+  }
   function chiediMotivoNonSvolto(gid, sez, iso){
     return new Promise(resolve => {
       const g = GRUPPI[gid];
@@ -4922,6 +4933,11 @@
         campo.value = b.dataset.data;
         campo.dispatchEvent(new Event('input'));
       }));
+      box.querySelectorAll('.ap-solo-gara').forEach(b => b.addEventListener('click', async () => {
+        b.disabled = true;
+        await scriviNonSvolto(currentGruppoId, '', b.dataset.data, 'Gara', b.dataset.gara || '');
+        aggiornaAvvisoPresenze();
+      }));
       box.querySelectorAll('.ap-salta').forEach(b => b.addEventListener('click', () => {
         chiediMotivoNonSvolto(currentGruppoId, b.dataset.sez || '', b.dataset.data).then(esito => { if(esito) aggiornaAvvisoPresenze(); });
       }));
@@ -4956,14 +4972,28 @@
       ? sezAvviso.filter(z => !(sezioniRegistratePerData.get(iso) || new Set()).has(z.id))
           .map(z => `<button type="button" class="ap-registra" data-data="${iso}" data-sez="${z.id}">${z.nome}</button>`).join('')
       : `<button type="button" class="ap-registra" data-data="${iso}">Registra</button>`;
-    box.innerHTML = `<div class="ap-titolo">⏰ Giorni passati da registrare</div>` + mancanti.map(iso => `
+    box.innerHTML = `<div class="ap-titolo">⏰ Giorni passati da registrare</div>` + mancanti.map(iso => {
+      const gg = !sezAvviso ? gareDataGruppo.get(iso) : null;   // giorno con una gara del gruppo
+      if(gg){
+        const nomiGara = gg.map(x => x.nome || 'Gara').join(', ');
+        return `
+      <div class="ap-riga">
+        <span>${etichetta(iso)}<br><small style="color:var(--text-dim);">🏁 Gara: ${escHtml(nomiGara)}</small></span>
+        <span class="ap-azioni">
+          <button type="button" class="ap-registra" data-data="${iso}">Registra presenze</button>
+          <button type="button" class="ap-solo-gara" data-data="${iso}" data-gara="${escHtml(nomiGara)}">Solo gara</button>
+        </span>
+      </div>`;
+      }
+      return `
       <div class="ap-riga">
         <span>${etichetta(iso)}</span>
         <span class="ap-azioni">
           ${bottoniRegistra(iso)}
           <button type="button" class="ap-salta" data-data="${iso}">Non c'è stato</button>
         </span>
-      </div>`).join('');
+      </div>`;
+    }).join('');
     box.style.display = '';
     collegaAvviso();
   }
@@ -4987,6 +5017,13 @@
         if(!saltateRemote.has(k)) saltateRemote.set(k, new Set());
         saltateRemote.get(k).add(x.data);
       });
+      if(presenzeCaricate) aggiornaAvvisoPresenze();
+    }, err => console.error(err));
+    if(gareGruppoUnsub){ gareGruppoUnsub(); gareGruppoUnsub = null; }
+    gareDataGruppo = new Map();
+    gareGruppoUnsub = onSnapshot(query(collection(db,'gare'), where('gruppoId','==', gruppoId)), snap => {
+      gareDataGruppo = new Map();
+      snap.docs.forEach(d => { const x = d.data(); if(!x.data) return; if(!gareDataGruppo.has(x.data)) gareDataGruppo.set(x.data, []); gareDataGruppo.get(x.data).push(x); });
       if(presenzeCaricate) aggiornaAvvisoPresenze();
     }, err => console.error(err));
     const el = document.getElementById('presenze-ultimo');
@@ -5041,9 +5078,18 @@
   }
   function ricalcolaRosterExtra(){
     extraAttivo = giornoExtraAttuale();
-    if(!extraAttivo){ rosterDocs = rosterBase; return; }
+    if(!extraAttivo){ rosterDocs = rosterBase; escludiInGara(); return; }
     const nomiDoc = datiDocPresenze ? new Set((datiDocPresenze.presenti || []).concat(datiDocPresenze.assenti || [])) : null;
     rosterDocs = rosterBase.filter(a => extraAggiunti.has(a.id) || (nomiDoc ? nomiDoc.has(a.nome) : a.extra));
+    escludiInGara();
+  }
+  // Giorno di gara: chi gareggia non viene segnato assente all'allenamento (a meno che l'allenatore non scelga di includerlo)
+  function escludiInGara(){
+    inGaraEsclusi = [];
+    if(inGaraNomi.size === 0 || mostraInGara || sezioneCorrente) return;
+    const nomiDoc = datiDocPresenze ? new Set((datiDocPresenze.presenti || []).concat(datiDocPresenze.assenti || [])) : null;
+    inGaraEsclusi = rosterDocs.filter(a => inGaraNomi.has(a.nome) && !(nomiDoc && nomiDoc.has(a.nome)));
+    rosterDocs = rosterDocs.filter(a => !inGaraEsclusi.includes(a));
   }
 
   function renderRoster(){
@@ -5077,12 +5123,20 @@
       }
     }
 
-    // Allenamento extra: avviso, aggiunta di atleti per questo giorno
+    // Riquadro informativo: giorno di gara e/o allenamento extra
     const boxExtra = document.getElementById('presenze-extra-box');
     if(boxExtra){
+      let html = '';
+      if(inGaraNomi.size > 0){
+        html += `<div class="info-banner" style="margin-bottom:14px;">
+          <strong>🏁 Giorno di gara · ${escHtml(inGaraNomiGara.join(', '))}</strong>
+          <div style="font-size:13px; margin-top:2px;">${mostraInGara ? 'Sono inclusi anche gli atleti in gara.' : `${inGaraNomi.size} atlet${inGaraNomi.size === 1 ? 'a' : 'i'} in gara non vengono segnati assenti all'allenamento.`}</div>
+          <button type="button" class="btn-secondary" id="gara-includi-btn" style="margin-top:8px;">${mostraInGara ? 'Escludi chi è in gara' : 'Includi anche chi è in gara'}</button>
+        </div>`;
+      }
       if(extraAttivo){
-        const fuori = rosterBase.filter(a => !rosterDocs.some(r => r.id === a.id));
-        boxExtra.innerHTML = `<div class="info-banner" style="margin-bottom:14px;">
+        const fuori = rosterBase.filter(a => !rosterDocs.some(r => r.id === a.id) && !inGaraEsclusi.includes(a));
+        html += `<div class="info-banner" style="margin-bottom:14px;">
           <strong>Allenamento extra · solo i convocati (${rosterDocs.length})</strong>
           <div style="font-size:13px; margin-top:2px;">Gli altri atleti del gruppo non vengono segnati assenti.</div>
           ${fuori.length ? `<div style="display:flex; gap:8px; margin-top:10px;">
@@ -5090,19 +5144,27 @@
             <button type="button" class="btn-secondary" id="extra-aggiungi-btn">Aggiungi</button>
           </div>` : ''}
         </div>`;
-        boxExtra.style.display = '';
-        const btnAgg = document.getElementById('extra-aggiungi-btn');
-        if(btnAgg) btnAgg.addEventListener('click', () => {
-          const idAgg = document.getElementById('extra-aggiungi-sel').value;
-          if(!idAgg) return;
-          extraAggiunti.add(idAgg);
-          ricalcolaRosterExtra();
-          renderRoster();
-        });
-      } else { boxExtra.style.display = 'none'; boxExtra.innerHTML = ''; }
+      }
+      boxExtra.innerHTML = html;
+      boxExtra.style.display = html ? '' : 'none';
+      const btnAgg = document.getElementById('extra-aggiungi-btn');
+      if(btnAgg) btnAgg.addEventListener('click', () => {
+        const idAgg = document.getElementById('extra-aggiungi-sel').value;
+        if(!idAgg) return;
+        extraAggiunti.add(idAgg);
+        ricalcolaRosterExtra();
+        renderRoster();
+      });
+      const btnGara = document.getElementById('gara-includi-btn');
+      if(btnGara) btnGara.addEventListener('click', () => {
+        mostraInGara = !mostraInGara;
+        ricalcolaRosterExtra();
+        renderRoster();
+      });
     }
 
     if(rosterDocs.length === 0){
+      if(inGaraEsclusi.length){ list.innerHTML = '<div class="roster-empty">Tutti gli atleti sono in gara: nessuno da registrare per l\'allenamento. Usa “Includi anche chi è in gara” qui sopra se serve.</div>'; return; }
       if(extraAttivo){ list.innerHTML = '<div class="roster-empty">Nessun convocato per questo giorno. Aggiungi gli atleti qui sopra, oppure indicali da Gestisci atleti.</div>'; return; }
       list.innerHTML = isGruppoCondiviso(currentGruppoId)
         ? '<div class="roster-empty">Nessun atleta in questa sezione. Aggiungili da Gestisci atleti.</div>'
@@ -5273,7 +5335,7 @@
     const banner = document.getElementById('presenze-esistente-banner');
     const feedback = document.getElementById('save-feedback');
     if(!data || !currentGruppoId) return;
-    if(data !== extraDataCorrente){ extraAggiunti = new Set(); extraDataCorrente = data; }
+    if(data !== extraDataCorrente){ extraAggiunti = new Set(); extraDataCorrente = data; mostraInGara = false; }
 
     feedback.textContent = "Controllo registrazioni…";
     try{
@@ -5287,6 +5349,13 @@
       const snap = await getDocs(q);
       presenzaMap.clear();
       datiDocPresenze = snap.empty ? null : snap.docs[0].data();
+      inGaraNomi = new Set(); inGaraNomiGara = [];
+      if(!sezioneCorrente){
+        try{
+          const sg = await getDocs(query(collection(db,'gare'), where('gruppoId','==', currentGruppoId), where('data','==', data)));
+          sg.docs.forEach(d => { const x = d.data(); inGaraNomiGara.push(x.nome || 'Gara'); (x.partecipanti || []).forEach(n => inGaraNomi.add(n)); });
+        } catch(e){ console.error(e); }
+      }
       ricalcolaRosterExtra();
 
       if(!snap.empty){
@@ -5332,6 +5401,7 @@
     document.getElementById('save-feedback').textContent = "";
     presenzeDocIdAttuale = null;
     extraAggiunti = new Set(); extraDataCorrente = ''; datiDocPresenze = null; extraAttivo = false;
+    mostraInGara = false; inGaraNomi = new Set(); inGaraNomiGara = []; inGaraEsclusi = [];
     document.getElementById('presenze-esistente-banner').style.display = 'none';
     // Concorsi salti: gli atleti non si creano qui (si aggiungono da Gestisci atleti, dal proprio gruppo)
     document.getElementById('add-atleta-form').style.display = isGruppoCondiviso(currentGruppoId) ? 'none' : '';
