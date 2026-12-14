@@ -3740,6 +3740,20 @@
   }
 
   // ---------- Report della società (riepilogo di stagione + confronto tra i gruppi) ----------
+  // Concorsi salti: allenamenti, media presenti e atleti per ogni sezione (Asta + Alto, Lungo + Triplo)
+  function concorsiSezioniDati(ctx){
+    const gid = GRUPPO_CONDIVISO_ID;
+    const def = sezioniGruppo(gid);
+    if(!GRUPPI[gid] || !def) return [];
+    const sess = ctx.docsPresenze.map(d => d.data()).filter(p => p.gruppoId === gid && p.tipo === 'allenamento' && p.data);
+    const membri = (ctx.atletiPerGruppo[gid] || []).filter(a => !a.archiviato);
+    return def.map(z => {
+      const sz = sess.filter(p => p.sezione === z.id);
+      const giorni = new Set(sz.map(p => p.data));
+      const presenti = sz.reduce((t, p) => t + (p.presenti || []).length, 0);
+      return { nome: z.nome, colore: z.colore, coach: coachSezione(gid, z), atleti: membri.filter(a => a.sezione === z.id).length, allenamenti: giorni.size, media: giorni.size ? (presenti / giorni.size).toFixed(1) : '0' };
+    });
+  }
   let datiReportSocieta = null;
   let ultimoCtxReportSocieta = null;
   // Squadre escluse dagli allenamenti e dalle presenze del report società (tabella, totali, grafici, spunti). Qui: cas123
@@ -3854,7 +3868,7 @@
     datiReportSocieta = {
       anno: anno.anno, atletiOrfani: ctx.atletiOrfani || [], atletiAttivi: ctx.atletiAttivi, ritirati: ctx.ritirati, allenamenti: ctx.allenamenti, gare: ctx.gare,
       oro: ctx.oro, argento: ctx.argento, bronzo: ctx.bronzo, presenzaMedia, nuoviArrivi,
-      squadre, mesiPresenza, topMedaglie: topMedaglie, spunti, senzaSesso,
+      squadre, mesiPresenza, topMedaglie: topMedaglie, spunti, senzaSesso, concorsiSezioni: concorsiSezioniDati(ctx),
       podiStorico: ctx.podiStorico || 0, gareStorico: ctx.gareStorico || 0
     };
     const anteprima = document.getElementById('anteprima-report-societa');
@@ -3901,6 +3915,7 @@
         <td>${q.presenza === null ? '—' : q.presenza + '%'}</td>
         <td>${q.gare}</td><td>${podi(q)}</td></tr>`).join('')}</tbody></table>` +
       (d.atletiOrfani.length ? `<p class="sub" style="font-size:12px; margin:10px 0 0; color:var(--clay); font-weight:600;">Attenzione: ${d.atletiOrfani.length} atlet${d.atletiOrfani.length===1?'a attivo non appartiene':'i attivi non appartengono'} a nessuna squadra reale, per questo il totale in alto supera la somma delle squadre: ${d.atletiOrfani.slice(0,12).map(o => escHtml(o.nome) + (isGruppoCondiviso(o.gid) ? ' (creato in Concorsi salti)' : ' (gruppo non trovato)')).join(', ')}${d.atletiOrfani.length>12?'…':''}.</p>` : '') +
+      (d.concorsiSezioni && d.concorsiSezioni.length ? `<div style="margin-top:12px; display:grid; gap:8px;"><p class="sub" style="font-weight:700; margin:0;">Concorsi salti · per sezione</p>${d.concorsiSezioni.map(z => `<div style="border-left:6px solid ${z.colore}; background:var(--surface-2); border-radius:8px; padding:8px 12px; font-size:13px;"><strong>${escHtml(z.nome)}</strong>${z.coach ? ' · ' + escHtml(z.coach) : ''}<br>${z.atleti} atlet${z.atleti === 1 ? 'a' : 'i'} · ${z.allenamenti} allenament${z.allenamenti === 1 ? 'o' : 'i'} extra · media ${z.media} presenti</div>`).join('')}</div>` : '') +
       (d.squadre.some(q => q.condiviso) ? `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">Tra parentesi: atleti che partecipano a un gruppo condiviso. Sono già contati nei loro gruppi, quindi non si sommano al totale.</p>` : '') +
       (ESCLUSI_PRESENZA_MESE.some(id => GRUPPI[id]) ? `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">Allenamenti e presenza non conteggiati per: ${ESCLUSI_PRESENZA_MESE.filter(id => GRUPPI[id]).map(id => escHtml(GRUPPI[id].nome)).join(', ')}.</p>` : '');
 
@@ -4448,18 +4463,26 @@
           const ex = (conExtra && Array.isArray(a.gruppiExtra) && a.gruppiExtra.some(isGruppoCondiviso)) ? giorniAtleta.get(GRUPPO_CONDIVISO_ID + '|' + a.nome) : null;
           const P = new Set(base.P), R = new Set(base.R);
           if(ex){ ex.P.forEach(x => P.add(x)); ex.R.forEach(x => R.add(x)); }
-          return { nome: a.nome, P: P.size, R: R.size, extra: !!ex };
+          return { nome: a.nome, P: P.size, R: R.size, extra: !!ex, pBase: base.P.size, pConc: ex ? ex.P.size : 0, sez: a.sezione };
         }).sort((x,y) => y.P - x.P || x.nome.localeCompare(y.nome));
         const max = Math.max(1, ...righe.map(r => r.P));
         const conSomma = righe.some(r => r.extra);
         return `<div style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px;">
           <p style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); margin:0 0 8px;">📋 Giorni di presenza · ${annoConteggio().anno}${reportSocietaSesso === 'M' ? ' · Maschi' : reportSocietaSesso === 'F' ? ' · Femmine' : ''}${conSomma ? ' · inclusi Concorsi salti' : ''}</p>
-          ${righe.length === 0 ? '<p style="font-size:13px; color:var(--text-dim); margin:0;">Nessun atleta nel gruppo.</p>' : `<div class="pt-lista">${righe.map(r => `<div class="pt-riga"><span class="pt-nome">${escHtml(r.nome)}</span><span class="pt-barra"><i style="width:${Math.round(r.P / max * 100)}%"></i></span><span class="pt-num">${r.P}<small> gg${conExtra && r.R > 0 ? ' · ' + Math.round(r.P / r.R * 100) + '%' : ''}</small></span></div>`).join('')}</div>`}
+          ${righe.length === 0 ? '<p style="font-size:13px; color:var(--text-dim); margin:0;">Nessun atleta nel gruppo.</p>' : `<div class="pt-lista">${righe.map(r => `<div class="pt-riga"><span class="pt-nome">${(() => { const zz = sezioniDettaglio && sezioniDettaglio.find(q => q.id === r.sez); return zz ? `<i style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${zz.colore}; margin-right:6px;" title="${escHtml(zz.nome)}"></i>` : ''; })()}${escHtml(r.nome)}</span><span class="pt-barra"><i style="width:${Math.round(r.P / max * 100)}%"></i></span><span class="pt-num">${r.P}<small> gg${conExtra && r.R > 0 ? ' · ' + Math.round(r.P / r.R * 100) + '%' : ''}</small>${r.pConc > 0 ? `<br><small>${r.pBase} gruppo + ${r.pConc} concorsi</small>` : ''}</span></div>`).join('')}</div>`}
         </div>`;
       };
 
-      // Gruppo a sezioni (CAS): solo numero di atleti per sezione + Gestisci atleti (niente allenamenti, gare, certificati, presenze, podi)
       const sezioniDettaglio = sezioniGruppo(id);
+      // Allenamenti e media presenti per sezione (CAS, Concorsi salti)
+      const statSezione = z => {
+        const sess = docsPresenze.map(d => d.data()).filter(p => p.gruppoId === id && p.tipo === 'allenamento' && p.sezione === z.id && p.data);
+        const giorni = new Set(sess.map(p => p.data));
+        const presenti = sess.reduce((t, p) => t + (p.presenti || []).length, 0);
+        return { n: giorni.size, media: giorni.size ? (presenti / giorni.size).toFixed(1) : '0' };
+      };
+
+      // Gruppo a sezioni (CAS): solo numero di atleti per sezione + Gestisci atleti (niente allenamenti, gare, certificati, presenze, podi)
       if(sezioniDettaglio){
         const chip = nome => `<span style="font-size:12.5px; padding:4px 10px; border-radius:14px; border:1.5px solid var(--border-strong); background:var(--surface-2); color:var(--text);">${escHtml(nome)}</span>`;
         const blocchi = sezioniDettaglio.map(z => {
@@ -4469,6 +4492,7 @@
               <p style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); margin:0 0 10px;">
                 👤 ${z.nome} · ${lista.length} atlet${lista.length === 1 ? 'a' : 'i'}
               </p>
+              <p style="font-size:13px; margin:0 0 10px;"><strong>${statSezione(z).n}</strong> <span style="color:var(--text-dim);">allenament${statSezione(z).n === 1 ? 'o' : 'i'} · media</span> <strong>${statSezione(z).media}</strong> <span style="color:var(--text-dim);">presenti</span></p>
               ${isSocietaConScrittura() ? `<div style="display:flex; gap:6px; align-items:center; margin:0 0 10px;"><input type="text" class="sez-coach-input" data-sez="${z.id}" value="${escHtml(coachSezione(id, z))}" placeholder="Nome allenatore" aria-label="Allenatore ${z.nome}" style="flex:1; min-width:0;"><button type="button" class="btn-secondary sez-coach-salva" data-sez="${z.id}" style="padding:8px 14px;">Salva</button></div>` : (coachSezione(id, z) ? `<p style="font-size:13px; margin:0 0 10px;">Allenatore: <strong>${escHtml(coachSezione(id, z))}</strong></p>` : '')}
               ${lista.length === 0 ? `<p style="font-size:13px; color:var(--text-dim); margin:0;">Nessun atleta in questa sezione.</p>` : `<div style="display:flex; flex-wrap:wrap; gap:6px;">${lista.map(a => chip(a.nome)).join('')}</div>`}
             </div>`;
@@ -8414,22 +8438,33 @@
     const sorgenti = reportSessioni.filter(x => x.tipo === 'allenamento' && typeof x.data === 'string' && inAnnoCorrente(x.data));
     const extra = usaCondiviso ? presenzeCondiviso.filter(x => x.tipo === 'allenamento' && typeof x.data === 'string' && inAnnoCorrente(x.data)) : [];
     const giorni = new Set(sorgenti.map(x => x.data));
+    const sessoNomeTot = new Map(reportAtletiDocs.map(a => [a.nome, a.sesso || '']));
+    const ammessoSessoTot = n => reportCoachSesso === 'tutti' || sessoNomeTot.get(n) === reportCoachSesso;
     const righe = reportAtletiDocs.filter(a => !a.archiviato && (reportCoachSesso === 'tutti' || a.sesso === reportCoachSesso)).map(a => {
-      const P = new Set(), R = new Set();
-      const conta = x => {
-        if((x.presenti || []).includes(a.nome)){ P.add(x.data); R.add(x.data); }
+      const P = new Set(), R = new Set(), Pg = new Set(), Pc = new Set();
+      const conta = (x, setSolo) => {
+        if((x.presenti || []).includes(a.nome)){ P.add(x.data); R.add(x.data); setSolo.add(x.data); }
         else if((x.assenti || []).includes(a.nome)){ R.add(x.data); }
       };
-      sorgenti.forEach(conta);
+      sorgenti.forEach(x => conta(x, Pg));
       const nelCondiviso = usaCondiviso && (a.gruppiExtra || []).includes(gruppoCondivisoUtente);
-      if(nelCondiviso) extra.forEach(conta);
-      return { nome: a.nome, P: P.size, R: R.size, perc: R.size > 0 ? Math.round(P.size / R.size * 100) : null, extra: nelCondiviso };
+      if(nelCondiviso) extra.forEach(x => conta(x, Pc));
+      return { nome: a.nome, P: P.size, R: R.size, pg: Pg.size, pc: Pc.size, sez: a.sezione, perc: R.size > 0 ? Math.round(P.size / R.size * 100) : null, extra: nelCondiviso };
     }).sort((x,y) => y.P - x.P || x.nome.localeCompare(y.nome));
     if(righe.length === 0){ corpo.innerHTML = '<p class="empty-note">Nessun atleta nel gruppo.</p>'; return; }
     const max = Math.max(1, ...righe.map(r => r.P));
     const conSomma = righe.some(r => r.extra);
-    corpo.innerHTML = `<p class="sub" style="font-size:12.5px; margin:0 0 6px;">Giorni di presenza ${annoConteggio().anno} · ${giorni.size} allenament${giorni.size === 1 ? 'o' : 'i'} del gruppo${conSomma ? ' · includono i Concorsi salti' : ''}</p>
-      <div class="pt-lista">${righe.map(r => `<div class="pt-riga"><span class="pt-nome">${escHtml(r.nome)}</span><span class="pt-barra"><i style="width:${Math.round(r.P / max * 100)}%"></i></span><span class="pt-num">${r.P}<small> gg${r.perc !== null ? ' · ' + r.perc + '%' : ''}</small></span></div>`).join('')}</div>`;
+    let riepSez = '';
+    if(isGruppoCondiviso(currentGruppoId) && sezioniGruppo(currentGruppoId)){
+      riepSez = `<div style="display:grid; gap:6px; margin:0 0 10px;">${sezioniGruppo(currentGruppoId).map(z => {
+        const sz = sorgenti.filter(x => x.sezione === z.id);
+        const gg = new Set(sz.map(x => x.data));
+        const pr = sz.reduce((t, x) => t + (x.presenti || []).filter(ammessoSessoTot).length, 0);
+        return `<div style="border-left:6px solid ${z.colore}; background:var(--surface-2); border-radius:8px; padding:6px 12px; font-size:13px;"><strong>${escHtml(z.nome)}</strong> · ${gg.size} allenament${gg.size === 1 ? 'o' : 'i'} · media ${gg.size ? (pr / gg.size).toFixed(1) : '0'} presenti</div>`;
+      }).join('')}</div>`;
+    }
+    corpo.innerHTML = riepSez + `<p class="sub" style="font-size:12.5px; margin:0 0 6px;">Giorni di presenza ${annoConteggio().anno} · ${giorni.size} allenament${giorni.size === 1 ? 'o' : 'i'} del gruppo${conSomma ? ' · includono i Concorsi salti' : ''}</p>
+      <div class="pt-lista">${righe.map(r => `<div class="pt-riga"><span class="pt-nome">${(() => { const zz = (sezioniGruppo(currentGruppoId) || []).find(q => q.id === r.sez); return zz && isGruppoCondiviso(currentGruppoId) ? `<i style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${zz.colore}; margin-right:6px;" title="${escHtml(zz.nome)}"></i>` : ''; })()}${escHtml(r.nome)}</span><span class="pt-barra"><i style="width:${Math.round(r.P / max * 100)}%"></i></span><span class="pt-num">${r.P}<small> gg${r.perc !== null ? ' · ' + r.perc + '%' : ''}</small>${r.pc > 0 ? `<br><small>${r.pg} gruppo + ${r.pc} concorsi</small>` : ''}</span></div>`).join('')}</div>`;
   }
 
   function renderPresenzeAtleta(){
