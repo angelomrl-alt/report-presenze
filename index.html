@@ -4939,6 +4939,33 @@
       });
     });
   }
+  // Recupero: i giorni "Non c'è stato" ricordati solo su questo telefono (versioni precedenti) vengono inviati al database con motivo "Non indicato"
+  async function recuperaSaltateLocali(){
+    const chiavi = [];
+    try{ for(let i = 0; i < localStorage.length; i++){ const k = localStorage.key(i); if(k && k.startsWith('presenzeSaltate_')) chiavi.push(k); } } catch(e){ return; }
+    for(const k of chiavi){
+      const [gid, sez] = k.slice('presenzeSaltate_'.length).split('#');
+      if(gid !== gruppoHomeId && gid !== gruppoCondivisoUtente) continue;   // solo i gruppi di questo allenatore
+      let date;
+      try{ date = JSON.parse(localStorage.getItem(k) || '[]'); } catch(e){ continue; }
+      if(!Array.isArray(date) || date.length === 0) continue;
+      try{
+        const [snapEsist, snapPres] = await Promise.all([
+          getDocs(query(collection(db,'senzaAllenamento'), where('gruppoId','==', gid))),
+          getDocs(query(collection(db,'presenze'), where('gruppoId','==', gid)))
+        ]);
+        const idEsistenti = new Set(snapEsist.docs.map(d => d.id));
+        // giorni per cui le presenze sono poi state registrate: non sono "non svolti"
+        const registrate = new Set(snapPres.docs.map(d => d.data()).filter(x => x.tipo === 'allenamento' && (!sez || x.sezione === sez)).map(x => x.data));
+        for(const iso of date){
+          const id = gid + '_' + (sez || 'gruppo') + '_' + iso;
+          if(idEsistenti.has(id) || registrate.has(iso)) continue;
+          await setDoc(doc(db,'senzaAllenamento', id), { gruppoId: gid, ...(sez ? { sezione: sez } : {}), data: iso, motivo: 'Non indicato', nota: 'Recuperato dal telefono', creatoIl: dataLocaleISO(new Date()), creatoDa: (auth.currentUser && auth.currentUser.uid) || '' });
+        }
+        localStorage.setItem(k, '[]');   // spostati nel database
+      } catch(err){ console.error(err); /* senza permessi restano sul telefono e si riprova al prossimo accesso */ }
+    }
+  }
   function salvaSaltata(gid, iso){
     try{
       const lista = Array.from(leggiSaltate(gid));
@@ -8873,6 +8900,7 @@
         if(condivisoUnsub){ condivisoUnsub(); condivisoUnsub = null; }
         presenzeCondiviso = [];
         await mostraHomeCoach(dati.gruppoId);
+        recuperaSaltateLocali();
       } else {
         showView('view-unconfigured');
       }
