@@ -5578,6 +5578,7 @@
 
   function popolaMesiExport(pref = ''){
     popolaSezioniExport(pref);
+    caricaNonSvoltiExport();
     const sel = document.getElementById(pref + 'export-mese');
     if(!sel || sel.dataset.pronto === '1') return;
     const oggi = new Date();
@@ -5604,6 +5605,14 @@
 
   // Home (CAS): dati letti all'apertura della tendina e tenuti qui, così al tocco di "Condividi"
   // non si aspetta più la rete (altrimenti iPhone/Android rifiutano la condivisione e si ricade sul download).
+  let nonSvoltiExport = null;   // { gruppoId, docs } giorni senza allenamento del gruppo aperto, per l'Excel
+  async function caricaNonSvoltiExport(){
+    const gid = currentGruppoId;
+    try{
+      const sn = await getDocs(query(collection(db,'senzaAllenamento'), where('gruppoId','==', gid)));
+      nonSvoltiExport = { gruppoId: gid, docs: sn.docs.map(d => d.data()) };
+    } catch(e){ console.error(e); nonSvoltiExport = { gruppoId: gid, docs: [] }; }
+  }
   let exportHomeDati = null;
   async function caricaDatiExportHome(){
     const gid = currentGruppoId;
@@ -5636,6 +5645,7 @@
         sessioniDati = exportHomeDati.sessioni;
         atletiDati = exportHomeDati.atleti;
       }
+      if(!nonSvoltiExport || nonSvoltiExport.gruppoId !== currentGruppoId) await caricaNonSvoltiExport();
       const [anno, mm] = mese.split('-').map(Number);
       const meseTesto = `${MESI_ESTESI[mm - 1]} ${anno}`;
       const nomeGruppo = g ? g.nome : 'Gruppo';
@@ -5674,18 +5684,33 @@
           const m = statoPerNome.get(nome);
           return [nome, contaStato(nome, 'P'), contaStato(nome, 'A'), ...giorniMese.map(d => (m && m.get(d)) || '')];
         });
+        // Giorni senza allenamento del mese, con la causale indicata dall'allenatore
+        const nonSv = ((nonSvoltiExport && nonSvoltiExport.docs) || [])
+          .filter(x => typeof x.data === 'string' && x.data.startsWith(mese + '-') && (!z || !x.sezione || x.sezione === z.id))
+          .sort((a, b) => a.data.localeCompare(b.data));
+        const giornoTesto = iso => { const t = new Date(iso + 'T12:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'2-digit', month:'2-digit' }); return t.charAt(0).toUpperCase() + t.slice(1); };
+        const causale = x => (x.motivo || 'Non indicato') + (x.nota ? ' — ' + x.nota : '');
+        const intestazione = ['Atleta', 'Giorni di presenza', 'Giorni di assenza', ...giorniMese.map(d => `${d.slice(8, 10)}/${d.slice(5, 7)}`)];
+        const corpoTab = righe.slice();
+        const nRighe = Math.max(corpoTab.length, nonSv.length);
+        const larghezza = intestazione.length;
+        const tabella = [intestazione.concat(['', 'Giorno non svolto', 'Causale'])];
+        for(let i = 0; i < nRighe; i++){
+          const base = corpoTab[i] || new Array(larghezza).fill('');
+          tabella.push(base.concat(['', nonSv[i] ? giornoTesto(nonSv[i].data) : '', nonSv[i] ? causale(nonSv[i]) : '']));
+        }
         const dati = [
           ['Atletica Silca Conegliano — Presenze'],
           ['Gruppo', z ? `${nomeGruppo} — ${z.nome}` : nomeGruppo],
           ['Mese', meseTesto],
           ['Allenamenti svolti nel mese', giorniMese.length],
+          ['Giorni senza allenamento nel mese', nonSv.length],
           ['Legenda', 'P = presente · A = assente · vuoto = non in elenco quel giorno'],
           [],
-          ['Atleta', 'Giorni di presenza', 'Giorni di assenza', ...giorniMese.map(d => `${d.slice(8, 10)}/${d.slice(5, 7)}`)],
-          ...righe
+          ...tabella
         ];
         const ws = XLSX.utils.aoa_to_sheet(dati);
-        ws['!cols'] = [{ wch: 30 }, { wch: 18 }, { wch: 17 }, ...giorniMese.map(() => ({ wch: 6 }))];
+        ws['!cols'] = [{ wch: 30 }, { wch: 18 }, { wch: 17 }, ...giorniMese.map(() => ({ wch: 6 })), { wch: 3 }, { wch: 18 }, { wch: 40 }];
         const wb = XLSX.utils.book_new();
         XLSX.utils.book_append_sheet(wb, ws, z ? z.nome : 'Presenze');
         const suffisso = z ? '_' + z.nome.replace(/[^A-Za-z0-9-]+/g, '_') : '';
