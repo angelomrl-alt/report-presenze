@@ -1922,6 +1922,10 @@
   .modal-motivo .mm-azioni button{min-height:48px; border-radius:12px; font:inherit; font-weight:700; cursor:pointer; border:1px solid var(--border-strong); background:var(--surface); color:var(--text);}
   .modal-motivo .mm-azioni .mm-ok{background:var(--accent-blue); color:#fff; border-color:var(--accent-blue);}
   .modal-motivo .mm-azioni .mm-ok:disabled{opacity:.45; cursor:not-allowed;}
+  .tendina-det summary{list-style:none; cursor:pointer; display:flex; justify-content:space-between; align-items:center; gap:8px; min-height:36px; font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim);}
+  .tendina-det summary::-webkit-details-marker{display:none;}
+  .tendina-det summary::after{content:'⌄'; font-size:18px; line-height:1; transition:transform .15s;}
+  .tendina-det[open] summary::after{transform:rotate(180deg);}
   /* ===== Layout B: cruscotto (società) + intestazione a fascia (allenatore) ===== */
   #view-admin main{padding-bottom:32px;}
   #admin-kpi-grid{grid-template-columns:repeat(3,1fr); gap:10px;}
@@ -1941,7 +1945,7 @@
   #admin-squadre-select{display:block; width:100%; min-height:48px;}
   #view-admin .foglio-batteria{display:grid; grid-template-columns:1fr 1fr; gap:10px; background:none; border:0; overflow:visible;}
   #view-admin .foglio-batteria > .corsia-details{border:1px solid var(--border); border-radius:14px; background:var(--surface); overflow:hidden; min-width:0;}
-  #view-admin .foglio-batteria > details[open], #view-admin .foglio-batteria > #riga-report-societa{grid-column:1 / -1;}
+  #view-admin .foglio-batteria > details[open], #view-admin .foglio-batteria > #riga-report-societa, #view-admin .foglio-batteria > #eventi-details-societa{grid-column:1 / -1;}
   #view-admin .foglio-batteria .corsia-summary{flex-direction:column; align-items:flex-start; gap:8px; padding:14px; min-height:92px;}
   #view-admin .foglio-batteria .corsia-riga, #view-admin .foglio-batteria .corsia-freccia-details{display:none;}
   #view-admin .foglio-batteria .corsia-icona{width:auto; height:auto; background:none !important; font-size:20px;}
@@ -2609,6 +2613,19 @@
             <span class="corsia-freccia-details">›</span>
           </summary>
           <div class="corsia-details-corpo" id="ultimo-allenamento"></div>
+        </details>
+
+        <details class="corsia-details">
+          <summary class="corsia-summary">
+            <span class="corsia-riga" style="background:var(--text-dim);"></span>
+            <span class="corsia-icona" style="background:color-mix(in srgb, var(--text-dim) 14%, var(--surface));">🚫</span>
+            <span class="corsia-testi">
+              <span class="corsia-titolo">Allenamenti non svolti</span>
+              <span class="corsia-anteprima" id="anteprima-non-svolti">—</span>
+            </span>
+            <span class="corsia-freccia-details">›</span>
+          </summary>
+          <div class="corsia-details-corpo" id="non-svolti"></div>
         </details>
 
         <details class="corsia-details">
@@ -3414,6 +3431,7 @@
     onSnapshot(collection(db,'gare'), aggiornaSeAdminAperta);
     onSnapshot(collection(db,'risultati'), aggiornaSeAdminAperta);
     onSnapshot(collection(db,'atleti'), aggiornaSeAdminAperta);
+    onSnapshot(collection(db,'senzaAllenamento'), aggiornaSeAdminAperta, err => console.error(err));
   }
 
   function renderEventiInline(contId, modificabile){
@@ -3768,7 +3786,8 @@
       const sz = sess.filter(p => p.sezione === z.id);
       const giorni = new Set(sz.map(p => p.data));
       const presenti = sz.reduce((t, p) => t + (p.presenti || []).length, 0);
-      return { nome: z.nome, colore: z.colore, coach: coachSezione(gid, z), atleti: membri.filter(a => a.sezione === z.id).length, allenamenti: giorni.size, media: giorni.size ? (presenti / giorni.size).toFixed(1) : '0' };
+      const assenti = sz.reduce((t, p) => t + (p.assenti || []).length, 0);
+      return { nome: z.nome, colore: z.colore, coach: coachSezione(gid, z), atleti: membri.filter(a => a.sezione === z.id).length, allenamenti: giorni.size, media: giorni.size ? (presenti / giorni.size).toFixed(1) : '0', perc: (presenti + assenti) > 0 ? Math.round(presenti / (presenti + assenti) * 100) : null };
     });
   }
   let datiReportSocieta = null;
@@ -3925,14 +3944,16 @@
     const podi = q => [q.oro ? `🥇${q.oro}` : '', q.argento ? `🥈${q.argento}` : '', q.bronzo ? `🥉${q.bronzo}` : ''].filter(Boolean).join(' ') || '—';
     el('rs-tabella').innerHTML = `<table class="rs-tab">
       <thead><tr><th>Squadra</th><th>Atleti</th><th>Ritirati</th><th>Allen.</th><th>Presenza</th><th>Gare</th><th>Podi</th></tr></thead>
-      <tbody>${d.squadre.map(q => `<tr>
+      <tbody>${d.squadre.map(q => (q.condiviso && d.concorsiSezioni && d.concorsiSezioni.length) ? d.concorsiSezioni.map(z => `<tr>
+        <td><span class="rs-dot" style="background:${escHtml(z.colore)};"></span>${escHtml(q.nome)} · ${escHtml(z.nome)}</td>
+        <td><span style="color:var(--text-dim);" title="Stessi atleti dei gruppi di origine: non sommati al totale">(${z.atleti})</span></td><td>—</td>
+        <td>${z.allenamenti}</td><td>${z.perc === null ? '—' : z.perc + '%'}</td><td>—</td><td>—</td></tr>`).join('') : `<tr>
         <td><span class="rs-dot" style="background:${escHtml(q.colore || '#999')};"></span>${escHtml(q.nome)}</td>
         <td>${q.condiviso ? '<span style="color:var(--text-dim);" title="Stessi atleti dei gruppi di origine: non sommati al totale">(' + q.attivi + ')</span>' : q.attivi}</td><td>${q.condiviso ? '—' : q.ritirati}</td>
         <td>${q.allenamenti === null ? '—' : q.allenamenti}</td>
         <td>${q.presenza === null ? '—' : q.presenza + '%'}</td>
         <td>${q.gare}</td><td>${podi(q)}</td></tr>`).join('')}</tbody></table>` +
       (d.atletiOrfani.length ? `<p class="sub" style="font-size:12px; margin:10px 0 0; color:var(--clay); font-weight:600;">Attenzione: ${d.atletiOrfani.length} atlet${d.atletiOrfani.length===1?'a attivo non appartiene':'i attivi non appartengono'} a nessuna squadra reale, per questo il totale in alto supera la somma delle squadre: ${d.atletiOrfani.slice(0,12).map(o => escHtml(o.nome) + (isGruppoCondiviso(o.gid) ? ' (creato in Concorsi salti)' : ' (gruppo non trovato)')).join(', ')}${d.atletiOrfani.length>12?'…':''}.</p>` : '') +
-      (d.concorsiSezioni && d.concorsiSezioni.length ? `<div style="margin-top:12px; display:grid; gap:8px;"><p class="sub" style="font-weight:700; margin:0;">Concorsi salti · per sezione</p>${d.concorsiSezioni.map(z => `<div style="border-left:6px solid ${z.colore}; background:var(--surface-2); border-radius:8px; padding:8px 12px; font-size:13px;"><strong>${escHtml(z.nome)}</strong>${z.coach ? ' · ' + escHtml(z.coach) : ''}<br>${z.atleti} atlet${z.atleti === 1 ? 'a' : 'i'} · ${z.allenamenti} allenament${z.allenamenti === 1 ? 'o' : 'i'} extra · media ${z.media} presenti</div>`).join('')}</div>` : '') +
       (d.squadre.some(q => q.condiviso) ? `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">Tra parentesi: atleti che partecipano a un gruppo condiviso. Sono già contati nei loro gruppi, quindi non si sommano al totale.</p>` : '') +
       (ESCLUSI_PRESENZA_MESE.some(id => GRUPPI[id]) ? `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">Allenamenti e presenza non conteggiati per: ${ESCLUSI_PRESENZA_MESE.filter(id => GRUPPI[id]).map(id => escHtml(GRUPPI[id].nome)).join(', ')}.</p>` : '');
 
@@ -3972,6 +3993,21 @@
     window.print();
   }
   window.addEventListener('afterprint', pulisciStampaSocieta);
+
+  // Le card del dettaglio squadra diventano tendine (chiuse), e ricordano se erano aperte
+  const dettaglioAperti = new Set();
+  function rendiTendina(cont, prefisso){
+    const griglia = cont.querySelector(':scope > div[style*="display:grid"]');
+    if(!griglia) return;
+    Array.from(griglia.children).forEach(card => {
+      const testa = card.firstElementChild;
+      if(!testa || testa.tagName !== 'P') return;
+      const chiave = prefisso + '|' + testa.textContent.trim().replace(/\d+/g, '#');
+      const resto = Array.from(card.children).slice(1).map(e => e.outerHTML).join('');
+      card.innerHTML = `<details class="tendina-det" ${dettaglioAperti.has(chiave) ? 'open' : ''}><summary>${testa.innerHTML}</summary><div style="margin-top:8px;">${resto}</div></details>`;
+      card.querySelector('details').addEventListener('toggle', e => { if(e.target.open) dettaglioAperti.add(chiave); else dettaglioAperti.delete(chiave); });
+    });
+  }
 
   // ===== Ultimo allenamento (società): calendario con i giorni che hanno dati evidenziati =====
   let ultimoAllSel = null, ultimoAllMese = null, ultimoAllSess = [];
@@ -4035,6 +4071,43 @@
         return `<div style="display:flex; justify-content:space-between; gap:10px; font-size:13.5px; padding:5px 0; border-top:1px solid var(--border);"><span style="font-weight:600;">${escHtml(GRUPPI[gid].nome)}</span><span>${r.P} presenti${perc}</span></div>`;
       }).join('')}
       <p style="font-size:11.5px; color:var(--text-dim); margin:10px 0 0;">Totale ${totale} presenti${righe.some(([gid]) => isGruppoCondiviso(gid)) ? ' (Concorsi salti non sommato: sono gli stessi atleti)' : ''}. Giorni evidenziati: allenamenti registrati.</p>
+    </div>`;
+  }
+
+  // ===== Allenamenti non svolti (società): tutte le squadre, con filtro per motivo =====
+  let nonSvoltiFiltro = 'tutti';
+  let nonSvoltiDocs = [];
+  function disegnaNonSvolti(docs){
+    nonSvoltiDocs = docs;
+    const cont = document.getElementById('non-svolti');
+    const anteprima = document.getElementById('anteprima-non-svolti');
+    if(!cont) return;
+    const lista = docs.map(d => d.data()).filter(x => x.data && x.gruppoId && inAnnoCorrente(x.data)).sort((a,b) => b.data.localeCompare(a.data));
+    anteprima.textContent = lista.length === 0 ? 'Nessuno quest’anno' : lista.length + ' nel ' + annoConteggio().anno + ' · ultimo ' + new Date(lista[0].data + 'T00:00:00').toLocaleDateString('it-IT', { day:'numeric', month:'short' });
+    if(!cont.dataset.pronto){
+      cont.dataset.pronto = '1';
+      cont.addEventListener('click', e => {
+        const b = e.target.closest('[data-nsmotivo]');
+        if(!b) return;
+        nonSvoltiFiltro = b.dataset.nsmotivo;
+        disegnaNonSvolti(nonSvoltiDocs);
+      });
+    }
+    if(lista.length === 0){ cont.innerHTML = '<p class="empty-note">Nessun allenamento non svolto indicato dagli allenatori.</p>'; return; }
+    const conteggi = new Map();
+    lista.forEach(x => conteggi.set(x.motivo || 'Altro', (conteggi.get(x.motivo || 'Altro') || 0) + 1));
+    if(nonSvoltiFiltro !== 'tutti' && !conteggi.has(nonSvoltiFiltro)) nonSvoltiFiltro = 'tutti';
+    const visibili = nonSvoltiFiltro === 'tutti' ? lista : lista.filter(x => (x.motivo || 'Altro') === nonSvoltiFiltro);
+    cont.innerHTML = `<div style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px;">
+      <div class="chips-squadre" style="display:flex; margin-bottom:8px;">
+        <button type="button" class="chip-sq${nonSvoltiFiltro === 'tutti' ? ' on' : ''}" data-nsmotivo="tutti">Tutti (${lista.length})</button>
+        ${Array.from(conteggi.entries()).map(([m, n]) => `<button type="button" class="chip-sq${nonSvoltiFiltro === m ? ' on' : ''}" data-nsmotivo="${escHtml(m)}">${escHtml(m)} (${n})</button>`).join('')}
+      </div>
+      ${visibili.map(x => {
+        const g = GRUPPI[x.gruppoId];
+        const zz = x.sezione && sezioniGruppo(x.gruppoId) ? sezioniGruppo(x.gruppoId).find(q => q.id === x.sezione) : null;
+        return `<div style="display:flex; justify-content:space-between; gap:10px; font-size:13.5px; padding:6px 0; border-top:1px solid var(--border);"><span style="min-width:0;"><span style="font-weight:600;">${escHtml(g ? g.nome : 'Gruppo non trovato')}${zz ? ' · ' + escHtml(zz.nome) : ''}</span><br><span style="font-size:12px; color:var(--text-dim);">${new Date(x.data + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' })}</span></span><span style="text-align:right; color:var(--text-dim);">${escHtml(x.motivo || '—')}${x.nota ? '<br><span style="font-size:12px;">' + escHtml(x.nota) + '</span>' : ''}</span></div>`;
+      }).join('')}
     </div>`;
   }
 
@@ -4321,6 +4394,7 @@
 
     disegnaUltimaGara(snapRisultati.docs.map(d => d.data()).filter(r => r.data), snapGare.docs.map(d => d.data()).filter(g => g.data));
     disegnaNuoviAtleti(snapAtleti.docs);
+    disegnaNonSvolti(snapSenza.docs);
 
     function top3(map){
       return Array.from((map || new Map()).entries()).sort((a,b) => b[1]-a[1]).slice(0,3);
@@ -4548,6 +4622,7 @@
           ` : ''}
         `;
         montaFiltroSesso();
+        rendiTendina(detailCont, id);
         const btnG = detailCont.querySelector('.gruppo-gestisci-btn');
         if(btnG) btnG.addEventListener('click', () => apriAdminRoster(btnG.dataset.gruppo));
         detailCont.querySelectorAll('.sez-coach-salva').forEach(bt => bt.addEventListener('click', async () => {
@@ -4636,6 +4711,7 @@
         ` : ''}
       `;
       montaFiltroSesso();
+      rendiTendina(detailCont, id);
       const btnGestisci = detailCont.querySelector('.gruppo-gestisci-btn');
       if(btnGestisci) btnGestisci.addEventListener('click', () => apriAdminRoster(btnGestisci.dataset.gruppo));
     }
