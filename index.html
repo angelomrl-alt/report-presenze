@@ -4106,7 +4106,7 @@
       ${visibili.map(x => {
         const g = GRUPPI[x.gruppoId];
         const zz = x.sezione && sezioniGruppo(x.gruppoId) ? sezioniGruppo(x.gruppoId).find(q => q.id === x.sezione) : null;
-        return `<div style="display:flex; justify-content:space-between; gap:10px; font-size:13.5px; padding:6px 0; border-top:1px solid var(--border);"><span style="min-width:0;"><span style="font-weight:600;">${escHtml(g ? g.nome : 'Gruppo non trovato')}${zz ? ' · ' + escHtml(zz.nome) : ''}</span><br><span style="font-size:12px; color:var(--text-dim);">${new Date(x.data + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' })}</span></span><span style="text-align:right; color:var(--text-dim);">${escHtml(x.motivo || '—')}${x.nota ? '<br><span style="font-size:12px;">' + escHtml(x.nota) + '</span>' : ''}</span></div>`;
+        return `<div style="display:flex; justify-content:space-between; gap:10px; font-size:13.5px; padding:6px 0; border-top:1px solid var(--border);"><span style="min-width:0;"><span style="font-weight:600;">${escHtml(g ? g.nome : 'Gruppo non trovato')}${zz ? ' · ' + escHtml(zz.nome) : ''}</span>${zz && coachSezione(x.gruppoId, zz) ? ' <span style="font-size:12px; color:var(--text-dim);">— ' + escHtml(coachSezione(x.gruppoId, zz)) + '</span>' : (sezioniGruppo(x.gruppoId) ? ' <span style="font-size:12px; color:var(--clay);">sezione non indicata</span>' : '')}<br><span style="font-size:12px; color:var(--text-dim);">${new Date(x.data + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' })}</span></span><span style="text-align:right; color:var(--text-dim);">${escHtml(x.motivo || '—')}${x.nota ? '<br><span style="font-size:12px;">' + escHtml(x.nota) + '</span>' : ''}</span></div>`;
       }).join('')}
     </div>`;
   }
@@ -4556,7 +4556,7 @@
           <p style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--text-dim); margin:0 0 8px;">🚫 Allenamenti non svolti · ${lista.length}</p>
           ${lista.map(x => {
             const zz = x.sezione && sezioniGruppo(id) ? sezioniGruppo(id).find(q => q.id === x.sezione) : null;
-            return `<div style="display:flex; justify-content:space-between; gap:10px; font-size:13.5px; padding:5px 0; border-top:1px solid var(--border);"><span>${new Date(x.data + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' })}${zz ? ' · ' + escHtml(zz.nome) : ''}</span><span style="text-align:right; color:var(--text-dim);">${escHtml(x.motivo || '—')}${x.nota ? ' · ' + escHtml(x.nota) : ''}</span></div>`;
+            return `<div style="display:flex; justify-content:space-between; gap:10px; font-size:13.5px; padding:5px 0; border-top:1px solid var(--border);"><span>${new Date(x.data + 'T00:00:00').toLocaleDateString('it-IT', { weekday:'short', day:'numeric', month:'short' })}${zz ? ' · ' + escHtml(zz.nome) + (coachSezione(id, zz) ? ' — ' + escHtml(coachSezione(id, zz)) : '') : (sezioniGruppo(id) ? ' · <span style="color:var(--clay);">sezione non indicata</span>' : '')}</span><span style="text-align:right; color:var(--text-dim);">${escHtml(x.motivo || '—')}${x.nota ? ' · ' + escHtml(x.nota) : ''}</span></div>`;
           }).join('')}
         </div>`;
       };
@@ -5019,8 +5019,8 @@
     if(!box) return;
     const g = GRUPPI[currentGruppoId];
     const giorni = (g && Array.isArray(g.giorniAllenamento)) ? g.giorniAllenamento : [];
-    const perSezione = isGruppoCondiviso(currentGruppoId);
-    const senzaGiorni = perSezione ? !Object.values((g && g.sezioniGiorni) || {}).some(a => Array.isArray(a) && a.length) : giorni.length === 0;
+    const perSezione = !!sezioniGruppo(currentGruppoId);   // gruppi a sezioni (CAS, Concorsi salti): ogni sezione ha il suo promemoria
+    const senzaGiorni = (perSezione && isGruppoCondiviso(currentGruppoId)) ? !Object.values((g && g.sezioniGiorni) || {}).some(a => Array.isArray(a) && a.length) : giorni.length === 0;
     if(currentRuolo !== 'allenatore' || !presenzeCaricate || !g || gruppoSenzaAllenamenti(g) || senzaGiorni){
       box.style.display = 'none';
       return;
@@ -5049,16 +5049,18 @@
       // Concorsi salti: ogni sezione ha i suoi giorni di allenamento
       const voci = [];
       (sezioniGruppo(currentGruppoId) || []).forEach(z => {
-        const gz = (g.sezioniGiorni && Array.isArray(g.sezioniGiorni[z.id])) ? g.sezioniGiorni[z.id] : [];
+        const gz = isGruppoCondiviso(currentGruppoId) ? ((g.sezioniGiorni && Array.isArray(g.sezioniGiorni[z.id])) ? g.sezioniGiorni[z.id] : []) : giorni;
         if(gz.length === 0) return;
         const reg = new Set(Array.from(sezioniRegistratePerData.entries()).filter(([, set]) => set.has(z.id)).map(([d]) => d));
-        dateDaRegistrare(gz, reg, leggiSaltate(currentGruppoId + '#' + z.id)).forEach(iso => voci.push({ iso, z }));
+        const saltateZ = leggiSaltate(currentGruppoId + '#' + z.id);
+        if(!isGruppoCondiviso(currentGruppoId)) leggiSaltate(currentGruppoId).forEach(d => saltateZ.add(d));   // giorni giustificati prima per tutto il gruppo
+        dateDaRegistrare(gz, reg, saltateZ).forEach(iso => voci.push({ iso, z }));
       });
       if(voci.length === 0){ box.style.display = 'none'; return; }
       voci.sort((a,b) => b.iso.localeCompare(a.iso) || a.z.nome.localeCompare(b.z.nome));
       box.innerHTML = `<div class="ap-titolo">⏰ Giorni passati da registrare</div>` + voci.map(v => `
         <div class="ap-riga">
-          <span>${etichetta(v.iso)} · ${escHtml(v.z.nome)}</span>
+          <span>${etichetta(v.iso)} · ${escHtml(v.z.nome)}${coachSezione(currentGruppoId, v.z) ? ' <small style="color:var(--text-dim);">(' + escHtml(coachSezione(currentGruppoId, v.z)) + ')</small>' : ''}</span>
           <span class="ap-azioni">
             <button type="button" class="ap-registra" data-data="${v.iso}" data-sez="${v.z.id}">Registra</button>
             <button type="button" class="ap-salta" data-data="${v.iso}" data-sez="${v.z.id}">Non c'è stato</button>
