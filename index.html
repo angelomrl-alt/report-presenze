@@ -1926,6 +1926,11 @@
   .tendina-det summary::-webkit-details-marker{display:none;}
   .tendina-det summary::after{content:'⌄'; font-size:18px; line-height:1; transition:transform .15s;}
   .tendina-det[open] summary::after{transform:rotate(180deg);}
+  body.stampa-unica #view-report-societa{font-size:12px;}
+  body.stampa-unica #view-report-societa main{padding:0 !important; margin:0 auto;}
+  body.stampa-unica #view-report-societa .section-title{margin:12px 0 4px; font-size:15px;}
+  body.stampa-unica #view-report-societa .rs-box{padding:8px 10px; margin-bottom:6px;}
+  body.stampa-unica #view-report-societa table{font-size:11px;}
   /* ===== Layout B: cruscotto (società) + intestazione a fascia (allenatore) ===== */
   #view-admin main{padding-bottom:32px;}
   #admin-kpi-grid{grid-template-columns:repeat(3,1fr); gap:10px;}
@@ -2726,9 +2731,6 @@
 
       <h3 class="section-title">Medagliere</h3>
       <div class="rs-box" id="rs-medagliere"></div>
-
-      <h3 class="section-title">Spunti da discutere</h3>
-      <div class="rs-box" id="rs-spunti"></div>
 
       <div class="rs-azioni">
         <button type="button" class="btn-secondary" id="rs-pdf-nomi">📄 PDF</button>
@@ -3976,20 +3978,36 @@
         `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">${d.podiStorico === 1 ? 'Incluso' : 'Inclusi'} ${d.podiStorico} pod${d.podiStorico === 1 ? 'io' : 'i'} (${d.gareStorico} gar${d.gareStorico === 1 ? 'a' : 'e'}) importat${d.podiStorico === 1 ? 'o' : 'i'} dallo storico: non ${d.podiStorico === 1 ? 'ha' : 'hanno'} una data, quindi ${d.podiStorico === 1 ? 'conta' : 'contano'} nell'anno in corso.</p>`);
     }
 
-    el('rs-spunti').innerHTML = d.spunti.length === 0
-      ? '<span class="empty-note">Nessuno spunto automatico: i dati non mostrano anomalie.</span>'
-      : `<ul class="rs-spunti">${d.spunti.map(x => `<li>${escHtml(x.testo)}${x.nomi ? `<span class="rs-nomi rs-solo-nomi">${escHtml(x.nomi)}</span>` : ''}</li>`).join('')}</ul>`;
-
     document.querySelectorAll('#view-report-societa .chart-confronto-scroll').forEach(b => { b.scrollLeft = b.scrollWidth; });
   }
 
   function pulisciStampaSocieta(){
-    document.body.classList.remove('stampa-societa', 'senza-nomi');
+    document.body.classList.remove('stampa-societa', 'senza-nomi', 'stampa-unica');
+    const m = document.querySelector('#view-report-societa main');
+    if(m){ m.style.zoom = ''; m.style.width = ''; }
+  }
+  // Adatta il report a un'unica pagina A4 (margini 16 mm): sceglie un ingrandimento che fa stare tutto in altezza
+  function adattaUnaPagina(){
+    const main = document.querySelector('#view-report-societa main');
+    if(!main) return;
+    const W = 673, H = 990;   // area utile A4 in pixel CSS, con un po' di margine
+    main.style.zoom = ''; main.style.width = '';
+    let f = 1;
+    for(let i = 0; i < 6; i++){
+      main.style.width = (W / f) + 'px';
+      const h = main.scrollHeight;
+      const nf = Math.max(0.45, Math.min(1, H / h));
+      if(Math.abs(nf - f) < 0.01){ f = nf; break; }
+      f = nf;
+    }
+    main.style.width = (W / f) + 'px';
+    main.style.zoom = String(f);
   }
   function stampaReportSocieta(conNomi){
     pulisciStampaSocieta();
-    document.body.classList.add('stampa-societa');
+    document.body.classList.add('stampa-societa', 'stampa-unica');
     if(!conNomi) document.body.classList.add('senza-nomi');
+    adattaUnaPagina();
     window.print();
   }
   window.addEventListener('afterprint', pulisciStampaSocieta);
