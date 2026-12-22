@@ -4093,7 +4093,8 @@
   }
 
   // ===== Allenamenti non svolti (società): tutte le squadre, con filtro per motivo =====
-  let nonSvoltiFiltro = 'tutti';
+  let nonSvoltiFiltro = 'tutti';    // motivo
+  let nonSvoltiGruppo = 'tutti';    // squadra
   let nonSvoltiDocs = [];
   function disegnaNonSvolti(docs){
     nonSvoltiDocs = docs;
@@ -4110,15 +4111,31 @@
         nonSvoltiFiltro = b.dataset.nsmotivo;
         disegnaNonSvolti(nonSvoltiDocs);
       });
+      cont.addEventListener('change', e => {
+        if(!e.target.matches('[data-nsgruppo]')) return;
+        nonSvoltiGruppo = e.target.value;
+        disegnaNonSvolti(nonSvoltiDocs);
+      });
     }
     if(lista.length === 0){ cont.innerHTML = '<p class="empty-note">Nessun allenamento non svolto indicato dagli allenatori.</p>'; return; }
+    // squadre presenti nell'elenco, con il numero di giorni non svolti
+    const perGruppo = new Map();
+    lista.forEach(x => perGruppo.set(x.gruppoId, (perGruppo.get(x.gruppoId) || 0) + 1));
+    if(nonSvoltiGruppo !== 'tutti' && !perGruppo.has(nonSvoltiGruppo)) nonSvoltiGruppo = 'tutti';
+    const squadreOrdinate = Array.from(perGruppo.entries()).sort((a,b) => ((GRUPPI[a[0]] && GRUPPI[a[0]].nome) || '').localeCompare((GRUPPI[b[0]] && GRUPPI[b[0]].nome) || ''));
+    const dellaSquadra = nonSvoltiGruppo === 'tutti' ? lista : lista.filter(x => x.gruppoId === nonSvoltiGruppo);
+    // motivi (con il conteggio della squadra scelta)
     const conteggi = new Map();
-    lista.forEach(x => conteggi.set(x.motivo || 'Altro', (conteggi.get(x.motivo || 'Altro') || 0) + 1));
+    dellaSquadra.forEach(x => conteggi.set(x.motivo || 'Altro', (conteggi.get(x.motivo || 'Altro') || 0) + 1));
     if(nonSvoltiFiltro !== 'tutti' && !conteggi.has(nonSvoltiFiltro)) nonSvoltiFiltro = 'tutti';
-    const visibili = nonSvoltiFiltro === 'tutti' ? lista : lista.filter(x => (x.motivo || 'Altro') === nonSvoltiFiltro);
+    const visibili = nonSvoltiFiltro === 'tutti' ? dellaSquadra : dellaSquadra.filter(x => (x.motivo || 'Altro') === nonSvoltiFiltro);
     cont.innerHTML = `<div style="background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); padding:14px 16px;">
+      <select data-nsgruppo="1" class="scheda-search" aria-label="Filtra per squadra" style="width:100%; min-height:44px; margin-bottom:8px;">
+        <option value="tutti"${nonSvoltiGruppo === 'tutti' ? ' selected' : ''}>Tutte le squadre (${lista.length})</option>
+        ${squadreOrdinate.map(([gid, n]) => `<option value="${gid}"${nonSvoltiGruppo === gid ? ' selected' : ''}>${escHtml((GRUPPI[gid] && GRUPPI[gid].nome) || 'Gruppo non trovato')} (${n})</option>`).join('')}
+      </select>
       <div class="chips-squadre" style="display:flex; margin-bottom:8px;">
-        <button type="button" class="chip-sq${nonSvoltiFiltro === 'tutti' ? ' on' : ''}" data-nsmotivo="tutti">Tutti (${lista.length})</button>
+        <button type="button" class="chip-sq${nonSvoltiFiltro === 'tutti' ? ' on' : ''}" data-nsmotivo="tutti">Tutti i motivi (${dellaSquadra.length})</button>
         ${Array.from(conteggi.entries()).map(([m, n]) => `<button type="button" class="chip-sq${nonSvoltiFiltro === m ? ' on' : ''}" data-nsmotivo="${escHtml(m)}">${escHtml(m)} (${n})</button>`).join('')}
       </div>
       ${visibili.map(x => {
