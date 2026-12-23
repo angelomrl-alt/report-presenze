@@ -1931,6 +1931,7 @@
   body.stampa-unica #view-report-societa .section-title{margin:12px 0 4px; font-size:15px;}
   body.stampa-unica #view-report-societa .rs-box{padding:8px 10px; margin-bottom:6px;}
   body.stampa-unica #view-report-societa table{font-size:11px;}
+  .cp-oggi-no{align-self:flex-start; min-height:40px; margin:2px 0 4px; padding:0 14px; border-radius:10px; border:1px solid var(--border-strong); background:var(--surface); color:var(--text); font:inherit; font-size:13px; font-weight:700; cursor:pointer;}
   /* ===== Layout B: cruscotto (società) + intestazione a fascia (allenatore) ===== */
   #view-admin main{padding-bottom:32px;}
   #admin-kpi-grid{grid-template-columns:repeat(3,1fr); gap:10px;}
@@ -2054,6 +2055,7 @@
         <div class="cp-testi">
           <div class="cp-titolo">Registra presenze</div>
           <div class="cp-oggi" id="presenze-oggi" style="display:none;"></div>
+          <button type="button" class="cp-oggi-no" id="presenze-oggi-no" style="display:none;"></button>
           <div class="cp-sub" id="presenze-ultimo">Ultimo allenamento: —</div>
         </div>
         <span class="cp-freccia" aria-hidden="true">›</span>
@@ -4764,6 +4766,7 @@
         <div class="cp-testi">
           <div class="cp-titolo">Presenze ${escHtml(z.nome)}</div>
           <div class="cp-oggi" id="presenze-oggi-${z.id}" style="display:none;"></div>
+          <button type="button" class="cp-oggi-no" id="presenze-oggi-no-${z.id}" style="display:none;"></button>
           <div class="cp-sub" id="cas-coach-${z.id}" style="font-weight:600; color:var(--text);"></div>
           <div class="cp-sub" id="presenze-ultimo-${z.id}">Ultimo allenamento: —</div>
         </div>
@@ -4913,6 +4916,7 @@
   function dataLocaleISO(d){
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   }
+  let motiviSaltate = new Map();   // 'chiave|data' -> motivo
   let saltateRemote = new Map();   // 'gruppoId' o 'gruppoId#sezione' -> Set(date) dei giorni senza allenamento (già giustificati)
   let saltateUnsub = null;
   let gareDataGruppo = new Map();   // data -> [gare del gruppo salvate in quel giorno]
@@ -5019,18 +5023,41 @@
     }
     return out;
   }
-  // Allenamento di OGGI: lo stato compare sulla card "Registra presenze" (o su quella di ogni sezione): "OGGI · da registrare" oppure "✓ Oggi registrato"
+  // Allenamento di OGGI: lo stato compare sulla card "Registra presenze" (o su quella di ogni sezione): "OGGI · da registrare", "✓ Oggi registrato" oppure "Oggi: non c'è stato".
+  // Se non c'è allenamento, l'allenatore lo segnala già dal giorno stesso (senza aspettare il giorno dopo).
   function aggiornaAvvisoOggi(){
     document.querySelectorAll('.cp-oggi').forEach(e => { e.style.display = 'none'; e.textContent = ''; });
+    document.querySelectorAll('.cp-oggi-no').forEach(e => { e.style.display = 'none'; e.textContent = ''; e.onclick = null; });
     const g = GRUPPI[currentGruppoId];
     if(currentRuolo !== 'allenatore' || !presenzeCaricate || !g || gruppoSenzaAllenamenti(g)) return;
     const oggi = new Date(), iso = dataLocaleISO(oggi), dow = oggi.getDay();
-    const mostra = (id, fatta, presenti) => {
-      const el = document.getElementById(id);
+    const gareOggi = (!sezioniGruppo(currentGruppoId) && gareDataGruppo.get(iso)) || null;
+    const mostra = (idEl, fatta, presenti, chiave, sezId) => {
+      const el = document.getElementById(idEl);
       if(!el) return;
-      el.className = 'cp-oggi ' + (fatta ? 'fatto' : 'da-fare');
-      el.textContent = fatta ? '✓ Oggi registrato · ' + presenti + ' presenti' : 'OGGI · da registrare';
+      const saltata = !fatta && leggiSaltate(chiave).has(iso);
+      el.className = 'cp-oggi ' + (fatta ? 'fatto' : saltata ? 'fatto' : 'da-fare');
+      el.textContent = fatta ? '✓ Oggi registrato · ' + presenti + ' presenti'
+        : saltata ? 'Oggi: non c’è stato' + (motiviSaltate.get(chiave + '|' + iso) ? ' · ' + motiviSaltate.get(chiave + '|' + iso) : '')
+        : 'OGGI · da registrare';
       el.style.display = '';
+      const bt = document.getElementById(idEl.replace('presenze-oggi', 'presenze-oggi-no'));
+      if(bt && !fatta && !saltata){
+        bt.textContent = gareOggi ? 'Solo gara oggi' : 'Non c’è stato allenamento';
+        bt.style.display = '';
+        bt.onclick = async ev => {
+          ev.stopPropagation();
+          if(gareOggi){
+            bt.disabled = true;
+            await scriviNonSvolto(currentGruppoId, '', iso, 'Gara', gareOggi.map(x => x.nome || 'Gara').join(', '));
+            bt.disabled = false;
+            aggiornaAvvisoOggi();
+          } else {
+            const esito = await chiediMotivoNonSvolto(currentGruppoId, sezId || '', iso);
+            if(esito){ aggiornaAvvisoOggi(); aggiornaAvvisoPresenze(); }
+          }
+        };
+      }
     };
     const sez = sezioniGruppo(currentGruppoId);
     if(sez){
@@ -5040,11 +5067,11 @@
           : (Array.isArray(g.giorniAllenamento) ? g.giorniAllenamento : []);
         if(!giorniZ.includes(dow)) return;
         const u = sessioniAllenamentoGruppo.find(x => x.data === iso && x.sezione === z.id);
-        mostra('presenze-oggi-' + z.id, !!u, u ? (u.presenti || []).length : 0);
+        mostra('presenze-oggi-' + z.id, !!u, u ? (u.presenti || []).length : 0, currentGruppoId + '#' + z.id, z.id);
       });
     } else if((Array.isArray(g.giorniAllenamento) ? g.giorniAllenamento : []).includes(dow)){
       const u = sessioniAllenamentoGruppo.find(x => x.data === iso);
-      mostra('presenze-oggi', !!u, u ? (u.presenti || []).length : 0);
+      mostra('presenze-oggi', !!u, u ? (u.presenti || []).length : 0, currentGruppoId, '');
     }
   }
 
@@ -5148,12 +5175,13 @@
     const box = document.getElementById('avviso-presenze');
     if(box) box.style.display = 'none';
     if(saltateUnsub){ saltateUnsub(); saltateUnsub = null; }
-    saltateRemote = new Map();
+    saltateRemote = new Map(); motiviSaltate = new Map();
     saltateUnsub = onSnapshot(query(collection(db,'senzaAllenamento'), where('gruppoId','==', gruppoId)), snap => {
-      saltateRemote = new Map();
+      saltateRemote = new Map(); motiviSaltate = new Map();
       snap.docs.forEach(d => {
         const x = d.data();
         const k = x.gruppoId + (x.sezione ? '#' + x.sezione : '');
+        motiviSaltate.set(k + '|' + x.data, x.motivo || '');
         if(!saltateRemote.has(k)) saltateRemote.set(k, new Set());
         saltateRemote.get(k).add(x.data);
       });
