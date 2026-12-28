@@ -1951,13 +1951,6 @@
   .chip-sq.on{background:var(--text); color:var(--bg-track); border-color:var(--text);}
   #admin-squadre-chips{display:none;}   /* squadre: si usa il menù a tendina */
   #admin-squadre-select{display:block; width:100%; min-height:48px;}
-  #view-admin .foglio-batteria{display:grid; grid-template-columns:1fr 1fr; gap:10px; background:none; border:0; overflow:visible;}
-  #view-admin .foglio-batteria > .corsia-details{border:1px solid var(--border); border-radius:14px; background:var(--surface); overflow:hidden; min-width:0;}
-  #view-admin .foglio-batteria > details[open], #view-admin .foglio-batteria > #riga-report-societa, #view-admin .foglio-batteria > #eventi-details-societa{grid-column:1 / -1;}
-  #view-admin .foglio-batteria .corsia-summary{flex-direction:column; align-items:flex-start; gap:8px; padding:14px; min-height:92px;}
-  #view-admin .foglio-batteria .corsia-riga, #view-admin .foglio-batteria .corsia-freccia-details{display:none;}
-  #view-admin .foglio-batteria .corsia-icona{width:auto; height:auto; background:none !important; font-size:20px;}
-  #view-admin .foglio-batteria #riga-report-societa .corsia-summary{flex-direction:row; align-items:center; min-height:64px;}
   .tabbar{position:fixed; left:0; right:0; bottom:0; z-index:40; display:grid; grid-template-columns:repeat(4,1fr); background:var(--surface); border-top:1px solid var(--border-strong); padding:6px 6px calc(8px + env(safe-area-inset-bottom,0px));}
   .tabbar button{min-height:48px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; background:none; border:0; font:inherit; font-size:11.5px; font-weight:700; color:var(--text-dim); cursor:pointer;}
   .tabbar button.on{color:var(--accent-blue);}
@@ -2588,16 +2581,37 @@
         <h2>Andamento</h2>
       </div>
 
-      <div class="kpi-grid" id="admin-kpi-grid" style="margin-top:20px;"></div>
+      <div class="foglio-batteria" style="margin-top:20px;">
+        <details class="corsia-details" id="sec-andamento" open>
+          <summary class="corsia-summary">
+            <span class="corsia-riga" style="background:var(--navy);"></span>
+            <span class="corsia-icona" style="background:color-mix(in srgb, var(--navy) 14%, var(--surface));">📈</span>
+            <span class="corsia-testi">
+              <span class="corsia-titolo">Andamento stagione</span>
+              <span class="corsia-anteprima" id="anteprima-andamento">—</span>
+            </span>
+            <span class="corsia-freccia-details">›</span>
+          </summary>
+          <div class="corsia-details-corpo"><div class="kpi-grid" id="admin-kpi-grid"></div></div>
+        </details>
 
-      <p class="section-eyebrow" style="margin-top:26px;">Squadre</p>
-      <div id="admin-squadre-chips" class="chips-squadre"></div>
-      <select id="admin-squadre-select" class="scheda-search"></select>
-      <div id="admin-gruppo-detail"></div>
+        <details class="corsia-details" id="sec-squadre">
+          <summary class="corsia-summary">
+            <span class="corsia-riga" style="background:var(--accent-blue);"></span>
+            <span class="corsia-icona" style="background:color-mix(in srgb, var(--accent-blue) 14%, var(--surface));">👥</span>
+            <span class="corsia-testi">
+              <span class="corsia-titolo">Squadre</span>
+              <span class="corsia-anteprima" id="anteprima-squadre">Scegli una squadra</span>
+            </span>
+            <span class="corsia-freccia-details">›</span>
+          </summary>
+          <div class="corsia-details-corpo">
+            <div id="admin-squadre-chips" class="chips-squadre"></div>
+            <select id="admin-squadre-select" class="scheda-search"></select>
+            <div id="admin-gruppo-detail"></div>
+          </div>
+        </details>
 
-      <p class="section-eyebrow" style="margin-top:26px;">Attività e strumenti</p>
-
-      <div class="foglio-batteria">
         <details class="corsia-details">
           <summary class="corsia-summary">
             <span class="corsia-riga" style="background:var(--clay);"></span>
@@ -3207,6 +3221,15 @@
       if(anteprimaEventiEl){ anteprimaEventiEl.textContent = testoAnteprimaEventi; anteprimaEventiEl.style.whiteSpace = 'pre-line'; }
       if(anteprimaEventiCoachEl){ anteprimaEventiCoachEl.textContent = testoAnteprimaEventi; anteprimaEventiCoachEl.style.whiteSpace = 'pre-line'; }
 
+      // Allenatori: il riquadro "Prossimi eventi" compare solo quando c'è almeno un evento inserito (la società lo vede sempre, per poterne aggiungere)
+      const cardEventiCoach = document.getElementById('eventi-details-coach');
+      if(cardEventiCoach){
+        const visibile = eventiDocs.length > 0;
+        cardEventiCoach.style.display = visibile ? '' : 'none';
+        const involucro = cardEventiCoach.closest('.foglio-batteria');
+        if(involucro && involucro.children.length === 1) involucro.style.display = visibile ? '' : 'none';
+      }
+
       // Coloro tutta la riga "Prossimi eventi" (anche chiusa), non solo un dettaglio piccolo
       const coloreRiga = urgente ? 'var(--clay)' : 'var(--accent-lane)';
       const coloreIcona = urgente
@@ -3747,6 +3770,8 @@
   // Menù a tendina "Squadre" nella home Società: alla scelta mostra il dettaglio
   // del gruppo scelto, riusando lo stesso pannello già esistente (renderDettaglioGruppo).
   function aggiornaChipsSquadre(){
+    const antSq = document.getElementById('anteprima-squadre');
+    if(antSq) antSq.textContent = (squadreGruppoSelezionato && GRUPPI[squadreGruppoSelezionato]) ? GRUPPI[squadreGruppoSelezionato].nome : 'Scegli una squadra';
     document.querySelectorAll('#admin-squadre-chips .chip-sq').forEach(b => b.classList.toggle('on', b.dataset.id === squadreGruppoSelezionato));
   }
   function renderSquadreFoglio(){
@@ -4434,6 +4459,8 @@
     disegnaUltimaGara(snapRisultati.docs.map(d => d.data()).filter(r => r.data), snapGare.docs.map(d => d.data()).filter(g => g.data));
     disegnaNuoviAtleti(snapAtleti.docs);
     disegnaNonSvolti(snapSenza.docs);
+    const antAndamento = document.getElementById('anteprima-andamento');
+    if(antAndamento) antAndamento.textContent = `${atletiAttiviCount} atleti · ${totaleGare} gare · ${totaleGiorniAllenamento} allenamenti`;
 
     function top3(map){
       return Array.from((map || new Map()).entries()).sort((a,b) => b[1]-a[1]).slice(0,3);
