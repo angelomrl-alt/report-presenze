@@ -2581,6 +2581,7 @@
         <p class="eyebrow-clay">Società</p>
         <h2>Andamento</h2>
       </div>
+      <div class="fisico-campo periodo-box" style="margin:8px 0 0;"><label>Anno</label><select class="periodo-select" aria-label="Anno da visualizzare"></select></div>
 
       <div class="foglio-batteria" style="margin-top:20px;">
         <details class="corsia-details" id="sec-andamento" open>
@@ -3999,7 +4000,7 @@
 
     if(d.podiStorico > 0){
       el('rs-medagliere').insertAdjacentHTML('beforeend',
-        `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">${d.podiStorico === 1 ? 'Incluso' : 'Inclusi'} ${d.podiStorico} pod${d.podiStorico === 1 ? 'io' : 'i'} (${d.gareStorico} gar${d.gareStorico === 1 ? 'a' : 'e'}) importat${d.podiStorico === 1 ? 'o' : 'i'} dallo storico: non ${d.podiStorico === 1 ? 'ha' : 'hanno'} una data, quindi ${d.podiStorico === 1 ? 'conta' : 'contano'} nell'anno in corso.</p>`);
+        `<p class="sub" style="font-size:11.5px; margin:8px 0 0;">${d.podiStorico === 1 ? 'Incluso' : 'Inclusi'} ${d.podiStorico} pod${d.podiStorico === 1 ? 'io' : 'i'} (${d.gareStorico} gar${d.gareStorico === 1 ? 'a' : 'e'}) importat${d.podiStorico === 1 ? 'o' : 'i'} dallo storico: non ${d.podiStorico === 1 ? 'ha' : 'hanno'} una data, quindi ${d.podiStorico === 1 ? 'conta' : 'contano'} nel ${ANNO_INIZIO_LAVORO}.</p>`);
     }
 
     document.querySelectorAll('#view-report-societa .chart-confronto-scroll').forEach(b => { b.scrollLeft = b.scrollWidth; });
@@ -4291,6 +4292,7 @@
   }
 
   async function renderGroupsGrid(){
+    popolaPeriodoSelect();
     const [snapAtleti, snapPresenze, snapGare, snapRisultati, snapSenza] = await Promise.all([
       getDocs(collection(db,'atleti')),
       getDocs(collection(db,'presenze')),
@@ -4368,8 +4370,9 @@
     Object.keys(garaDatePerGruppo).forEach(gid => { conteggiGare[gid] = garaDatePerGruppo[gid].size; });
 
     // Podi importati dallo storico: salvati senza data, quindi il filtro dell'anno li scarterebbe.
-    // Si contano nell'anno in corso. Le loro gare si riconoscono dal nome, escludendo quelle già presenti con una data.
-    const risultatiStorico = snapRisultati.docs.map(d => d.data()).filter(r => !r.data && r.gruppoId);
+    // Si contano nel primo anno di lavoro (ANNO_INIZIO_LAVORO). Le loro gare si riconoscono dal nome, escludendo quelle già presenti con una data.
+    // I podi dello storico non hanno data: appartengono al primo anno di lavoro e non si riportano negli anni successivi.
+    const risultatiStorico = String(annoConteggio().anno) === String(ANNO_INIZIO_LAVORO) ? snapRisultati.docs.map(d => d.data()).filter(r => !r.data && r.gruppoId) : [];
     const nomiGareDatate = {};   // gruppoId -> Set(nome gara in minuscolo)
     const aggiungiNomeDatato = (gid, nome) => {
       if(!gid || !nome) return;
@@ -4444,7 +4447,7 @@
     `;
 
     document.getElementById('admin-kpi-grid').insertAdjacentHTML('beforeend',
-      `<p style="grid-column:1 / -1; margin:0; font-size:11.5px; color:var(--text-dim);">Conteggi ${descrizionePeriodo()}.${risultatiStorico.length > 0 ? ' Inclusi i podi importati dallo storico (senza data).' : ''}</p>`);
+      `<p style="grid-column:1 / -1; margin:0; font-size:11.5px; color:var(--text-dim);">Conteggi ${descrizionePeriodo()}.${risultatiStorico.length > 0 ? ' Inclusi i podi importati dallo storico (contati nel ' + ANNO_INIZIO_LAVORO + ').' : ''}</p>`);
 
     // Riepilogo ultimo allenamento (calendario con i giorni registrati)
     disegnaUltimoAllenamento(docsPresenze.map(d => d.data()).filter(p => p.tipo === 'allenamento' && typeof p.data === 'string' && p.data));
@@ -9296,6 +9299,7 @@
       document.getElementById('rs-sub').textContent = 'Aggiornamento…';
       renderGroupsGrid();
     }
+    if(document.getElementById('view-admin').classList.contains('active')) renderGroupsGrid();
   }));
 
   document.getElementById('rs-pdf-nomi').addEventListener('click', () => stampaReportSocieta(true));
